@@ -179,7 +179,15 @@ export function calculateProjectBudget(params: {
         validationIssues,
       );
 
-    const isFilled = subtotal > 0;
+    // Completion is judged on the raw input, not the sanitized value: quantity finite > 0,
+    // unitPrice finite >= 0 (a 0-price gift is complete; null/NaN/Infinity/negative are not).
+    const isFilled =
+      typeof item.quantity === 'number' &&
+      Number.isFinite(item.quantity) &&
+      item.quantity > 0 &&
+      typeof item.unitPrice === 'number' &&
+      Number.isFinite(item.unitPrice) &&
+      item.unitPrice >= 0;
     const isFormalQuote =
       item.quoteStatus === 'quoted' || item.quoteStatus === 'confirmed';
 
@@ -232,8 +240,8 @@ export function calculateProjectBudget(params: {
     validationIssues,
   );
 
-  // 指標 B：開業前資金需求
-  const preOpeningCapitalRequired = sumDecimals([
+  // S：開業前資金小計（不含預備金）
+  const preOpeningSubtotal = sumDecimals([
     oneTimeStartupCost,
     depositTotal,
     prepaidTotal,
@@ -266,7 +274,7 @@ export function calculateProjectBudget(params: {
   const contingencyBaseAmount =
     contingencyBase === 'indicator_a_one_time'
       ? oneTimeStartupCost
-      : preOpeningCapitalRequired;
+      : preOpeningSubtotal;
 
   const contingencyValue = sanitizeNonNegative(
     settings.contingencyValue,
@@ -281,11 +289,13 @@ export function calculateProjectBudget(params: {
       ? sumDecimals([contingencyValue])
       : multiplyByPercent(contingencyBaseAmount, contingencyValue);
 
-  // 指標 C：建議準備總資金 = 指標 B + 週轉金 + 預備金
+  // 指標 B：開業前資金需求 = S + 預備金
+  const preOpeningCapitalRequired = sumDecimals([preOpeningSubtotal, contingencyAmount]);
+
+  // 指標 C：建議準備總資金 = 指標 B + 週轉金（預備金已含於 B，不重複計入）
   const recommendedTotalFunding = sumDecimals([
     preOpeningCapitalRequired,
     workingCapitalTotal,
-    contingencyAmount,
   ]);
 
   // 5. Funding sources (completely separated; NEVER reduces A, B, or C)
@@ -339,8 +349,8 @@ export function calculateProjectBudget(params: {
     ([moduleGroup, list]) => {
       const subtotal = sumDecimals(list.map((i) => i.subtotal));
       const percentageOfPreOpening =
-        preOpeningCapitalRequired > 0
-          ? multiplyDecimal(subtotal / preOpeningCapitalRequired, 100)
+        preOpeningSubtotal > 0
+          ? multiplyDecimal(subtotal / preOpeningSubtotal, 100)
           : 0;
       return {
         moduleGroup,

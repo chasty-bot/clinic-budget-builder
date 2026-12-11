@@ -14,8 +14,11 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ProjectFormDialog, type ProjectFormValues } from "@/components/projects/ProjectFormDialog";
 import {
-  createProjectBundle, duplicateProjectBundle, getProjectRepository, PROJECT_STATUS_LABELS, StorageQuotaError,
+  commitErrorMessage, commitProject, createProjectBundle, deleteProjectLocked, duplicateProjectBundle, getProjectRepository,
+  persistedVersionOf, PROJECT_STATUS_LABELS, type CommitResult, type ProjectBundle,
 } from "@/lib/projectStore";
+import { getAutosaveQueue } from "@/lib/autosave";
+import { deleteDraft } from "@/lib/projectDraftStore";
 import { formatDateTime } from "@/lib/format";
 import type { ClinicProject, ProjectStatus } from "@/types/budget";
 
@@ -69,13 +72,33 @@ function ProjectsPage() {
   }, []);
   useEffect(refresh, [refresh]);
 
-  const guard = (fn: () => void) => {
-    try {
-      fn();
-    } catch (e) {
-      toast.error(e instanceof StorageQuotaError ? e.message : "操作失敗，請重試。");
-    }
+  // storage events only notify about other tabs' writes; they are not a locking mechanism.
+  useEffect(() => {
+    const onStorage = () => refresh();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [refresh]);
+
+  const queue = getAutosaveQueue();
+  const [unsaved, setUnsaved] = useState<string[]>([]);
+  useEffect(() => {
+    const sync = () => setUnsaved(queue.unsavedProjectIds());
+    sync();
+    return queue.subscribe(sync);
+  }, [queue]);
+
+  /** Every formal write from this page goes through the Web Lock + baseVersion check. */
+  const report = (r: CommitResult, ok: string | null) => {
+    if (r.status === "success") {
+      if (ok) toast.success(ok);
+    } else toast.error(commitErrorMessage(r));
     refresh();
+    return r.status === "success";
+  };
+  const commitEdit = async (id: string, change: (b: ProjectBundle) => ProjectBundle, ok: string | null) => {
+    const b = getProjectRepository().getProject(id);
+    if (!b) return report({ status: "error", error: new Error("missing") }, null);
+    return report(await commitProject(change(b), persistedVersionOf(b)), ok);
   };
 
   const filtered = useMemo(() => {
@@ -90,43 +113,30 @@ function ProjectsPage() {
   }, [projects, q, status]);
 
   const handleSubmit = (v: ProjectFormValues) => {
-    const repo = getProjectRepository();
     if (editing) {
-      guard(() => {
-        const b = repo.getProject(editing.id);
-        if (!b) throw new Error("missing");
-        repo.saveProject({ ...b, project: { ...b.project, ...toInput(v), status: v.status, updatedAt: new Date().toISOString() } });
-        toast.success("專案資訊已更新");
-      });
+      void commitEdit(editing.id, (b) => ({ ...b, project: { ...b.project, ...toInput(v), status: v.status, updatedAt: new Date().toISOString() } }), "專案資訊已更新");
       setFormOpen(false);
       return;
     }
-    try {
-      const b = createProjectBundle(toInput(v));
-      repo.saveProject(b);
-      setFormOpen(false);
-      void navigate({ to: "/projects/$projectId", params: { projectId: b.project.id }, search: {} });
-    } catch (e) {
-      toast.error(e instanceof StorageQuotaError ? e.message : "建立失敗，請重試。");
-    }
+    const b = createProjectBundle(toInput(v));
+    void commitProject(b, 0).then((r) => {
+      if (report(r, null)) {
+        setFormOpen(false);
+        void navigate({ to: "/projects/$projectId", params: { projectId: b.project.id }, search: {} });
+      }
+    });
   };
 
-  const duplicate = (p: ClinicProject) =>
-    guard(() => {
-      const repo = getProjectRepository();
-      const b = repo.getProject(p.id);
-      if (!b) throw new Error("missing");
-      repo.saveProject(duplicateProjectBundle(b));
-      toast.success("已複製專案");
-    });
+  const duplicate = (p: ClinicProject) => {
+    const b = getProjectRepository().getProject(p.id);
+    if (!b) return;
+    // The copy is a new project under its own UUID lock, starting at base version 0.
+    const copy = duplicateProjectBundle(b);
+    void commitProject({ ...copy, version: 0 }, 0).then((r) => report(r, "已複製專案"));
+  };
 
   const setStatus = (p: ClinicProject, s: ProjectStatus) =>
-    guard(() => {
-      const repo = getProjectRepository();
-      const b = repo.getProject(p.id);
-      if (!b) throw new Error("missing");
-      repo.saveProject({ ...b, project: { ...b.project, status: s, updatedAt: new Date().toISOString() } });
-    });
+    void commitEdit(p.id, (b) => ({ ...b, project: { ...b.project, status: s, updatedAt: new Date().toISOString() } }), null);
 
   return (
     <div className="min-h-screen bg-background">
@@ -146,6 +156,12 @@ function ProjectsPage() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-6 py-6">
+        {unsaved.length > 0 && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+            <span className="min-w-0">有 {unsaved.length} 個專案的修改尚未儲存，請勿關閉或重新整理此頁。</span>
+            <Button size="sm" variant="outline" onClick={() => void queue.flush().then(refresh)}>立即重試儲存</Button>
+          </div>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -225,7 +241,12 @@ function ProjectsPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => {
                 const d = deleting;
-                if (d) guard(() => { getProjectRepository().deleteProject(d.id); toast.success("專案已刪除"); });
+                if (d) {
+                  queue.discard(d.id);
+                  void deleteProjectLocked(d.id).then((r) => {
+                    if (report(r, "專案已刪除")) void deleteDraft(d.id).catch(() => {});
+                  });
+                }
                 setDeleting(null);
               }}
             >

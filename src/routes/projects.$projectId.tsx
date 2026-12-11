@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, CircleAlert, ClipboardList, Cpu, LayoutDashboard, Loader2, PackageOpen, Stethoscope, Wallet } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,8 @@ function SaveIndicator({ status, error, onRetry }: { status: SaveStatus; error: 
         <Button size="sm" variant="outline" onClick={onRetry}>重試</Button>
       </span>
     );
+  if (status === "conflict")
+    return <span className="flex items-center gap-1.5 text-sm text-destructive" role="status"><CircleAlert className="h-4 w-4" />版本衝突</span>;
   return <span className="flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="h-4 w-4" />已儲存</span>;
 }
 
@@ -56,6 +58,7 @@ function WorkspacePage() {
   const { tab: rawTab } = Route.useSearch();
   const tab: TabId = TABS.some((t) => t.id === rawTab) ? (rawTab as TabId) : "basic";
   const { status, workspace, notices } = useProjectWorkspaceState(projectId);
+  const navigate = useNavigate();
 
   if (status === "loading") return <div className="min-h-screen bg-background" />;
   if (status === "missing" || !workspace)
@@ -118,6 +121,18 @@ function WorkspacePage() {
           {workspace.saveStatus === "error" && workspace.saveError && (
             <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
               <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />{workspace.saveError}
+            </div>
+          )}
+          {workspace.saveStatus === "conflict" && (
+            <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert" data-testid="conflict-banner">
+              <p className="flex items-start gap-2"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />資料版本衝突：{workspace.saveError}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={workspace.reloadLatest}>重新載入最新版本</Button>
+                <Button size="sm" onClick={async () => {
+                  const id = await workspace.saveAsCopy();
+                  if (id) void navigate({ to: "/projects/$projectId", params: { projectId: id }, search: {} });
+                }}>另存為新複本</Button>
+              </div>
             </div>
           )}
           {[...notices, ...globalIssues.map((i) => i.message)].map((m, idx) => (

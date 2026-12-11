@@ -31,3 +31,13 @@ export function validateProjectForm(v: ProjectFormRequired): Partial<Record<keyo
   if (s) errors.specialtyName = s;
   return errors;
 }
+
+/** Raw-input checks for budget items; raw values are never overwritten by sanitized ones. */
+export function isValidQuantity(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0;
+}
+
+/** 0 is a legal free/gift price; null, NaN, Infinity, negatives and non-numbers are not. */
+export function isValidUnitPrice(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}

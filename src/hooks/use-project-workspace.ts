@@ -1,12 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { calculateProjectBudget } from "@/engine/budgetCalculator";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
-import { AutosaveQueue } from "@/lib/autosave";
-import { getProjectRepository, StorageQuotaError, type ProjectBundle } from "@/lib/projectStore";
+import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
+import {
+  commitErrorMessage,
+  commitProject,
+  duplicateProjectBundle,
+  getProjectRepository,
+  KEY_PREFIX,
+  persistedVersionOf,
+  type ProjectBundle,
+} from "@/lib/projectStore";
+import { deleteDraft, getDraft, nextRevision, putDraft, resolveDraft } from "@/lib/projectDraftStore";
 import type { BudgetSummaryResult, ExpenseCategory } from "@/types/budget";
 
-export type SaveStatus = "saved" | "saving" | "error";
-export const AUTOSAVE_DELAY_MS = 400;
+export { AUTOSAVE_DELAY_MS };
+export type SaveStatus = "saved" | "saving" | "error" | "conflict";
 
 export interface Workspace {
   bundle: ProjectBundle;
@@ -16,53 +25,74 @@ export interface Workspace {
   saveStatus: SaveStatus;
   saveError: string | null;
   retrySave: () => void;
+  /** Conflict resolution: discard local edits and load the latest saved version. */
+  reloadLatest: () => void;
+  /** Conflict resolution: save local edits as a new independent project; resolves to its id. */
+  saveAsCopy: () => Promise<string | null>;
 }
 
 type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; bundle: ProjectBundle };
 
 export function useProjectWorkspaceState(projectId: string) {
+  const queue = getAutosaveQueue();
   const [state, setState] = useState<LoadState>({ kind: "loading" });
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<ProjectSaveState>(() => queue.getState(projectId));
   const [notices, setNotices] = useState<string[]>([]);
-  // Latest bundle of the project currently shown; updates read it instead of doing work in a setState updater.
+  const [reloadKey, setReloadKey] = useState(0);
   const current = useRef<ProjectBundle | null>(null);
-  const queueRef = useRef<AutosaveQueue | null>(null);
-  if (!queueRef.current) {
-    queueRef.current = new AutosaveQueue(getProjectRepository, AUTOSAVE_DELAY_MS, (r) => {
-      if (r.ok) {
-        setSaveStatus("saved");
-        setSaveError(null);
-      } else {
-        setSaveStatus("error");
-        setSaveError(r.error instanceof StorageQuotaError ? r.error.message : "儲存失敗，請稍後重試。");
-      }
-    });
-  }
-  const queue = queueRef.current;
 
   useEffect(() => {
-    // Any edits still pending (e.g. from the previous project) are saved under their own id first,
-    // so the load below always reads the freshest data. Safe to repeat under StrictMode.
-    queue.flush();
+    let alive = true;
+    // Edits still pending for other projects are saved under their own id first.
+    void queue.flush();
     const repo = getProjectRepository();
-    const b = repo.getProject(projectId);
+    const persisted = repo.getProject(projectId);
+    const pending = queue.getPending(projectId);
+    if (persisted && queue.getBaseVersion(projectId) === undefined) queue.setBaseVersion(projectId, persistedVersionOf(persisted));
+    // Re-entering a project prefers its in-memory pending bundle (failed or conflicting save).
+    const b = pending ?? persisted;
     current.current = b;
     setNotices(repo.takeRecoveryNotices());
     setState(b ? { kind: "ready", bundle: b } : { kind: "missing" });
+    setSaveState(queue.getState(projectId));
+
+    // Draft recovery (IndexedDB) by version arbitration; never by updatedAt.
+    if (persisted && !pending) {
+      void getDraft(projectId)
+        .then((draft) => {
+          if (!alive) return;
+          const v = repo.readVersion(projectId);
+          const decision = resolveDraft(draft, v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null);
+          if (decision.use === "draft") {
+            const recovered = decision.draft.bundle;
+            current.current = recovered;
+            setState({ kind: "ready", bundle: recovered });
+            queue.setBaseVersion(projectId, decision.draft.baseVersion);
+            queue.schedule(recovered, decision.draft.revision);
+            setNotices((n) => [...n, "已從本機草稿復原尚未儲存的修改。"]);
+          } else if (decision.reason === "conflict") {
+            try {
+              localStorage.setItem(`${KEY_PREFIX}draft_conflict_backup:${projectId}:${Date.now()}`, JSON.stringify(decision.isolated));
+            } catch {
+              // best effort
+            }
+            void deleteDraft(projectId).catch(() => {});
+            setNotices((n) => [...n, "本機草稿版本資訊異常，已隔離備份並以正式資料為準。"]);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsub = queue.subscribe(() => {
+      if (alive) setSaveState(queue.getState(projectId));
+    });
     return () => {
+      alive = false;
+      unsub();
       current.current = null;
-      queue.flush();
+      void queue.flush();
     };
-  }, [projectId, queue]);
-
-  const flush = useCallback(() => queue.flush(), [queue]);
-
-  useEffect(() => {
-    // Persist pending edits when the tab closes or reloads inside the debounce window.
-    window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, [flush]);
+  }, [projectId, queue, reloadKey]);
 
   const update = useCallback(
     (fn: (b: ProjectBundle) => ProjectBundle) => {
@@ -72,11 +102,45 @@ export function useProjectWorkspaceState(projectId: string) {
       const stamped = { ...next, project: { ...next.project, updatedAt: new Date().toISOString() } };
       current.current = stamped;
       setState({ kind: "ready", bundle: stamped });
-      setSaveStatus("saving");
-      queue.schedule(stamped);
+      const revision = nextRevision();
+      const baseVersion = queue.getBaseVersion(projectId) ?? persistedVersionOf(stamped);
+      queue.schedule(stamped, revision);
+      void putDraft({
+        projectId,
+        baseVersion,
+        draftVersion: baseVersion + 1,
+        revision,
+        syncedToMain: false,
+        bundle: stamped,
+        savedAt: new Date().toISOString(),
+      }).catch(() => {});
     },
     [projectId, queue],
   );
+
+  const retrySave = useCallback(() => void queue.flush(), [queue]);
+
+  const reloadLatest = useCallback(() => {
+    queue.discard(projectId);
+    const latest = getProjectRepository().getProject(projectId);
+    queue.setBaseVersion(projectId, persistedVersionOf(latest));
+    void deleteDraft(projectId).catch(() => {});
+    setReloadKey((k) => k + 1);
+  }, [projectId, queue]);
+
+  const saveAsCopy = useCallback(async () => {
+    const cur = current.current;
+    if (!cur) return null;
+    const copy = duplicateProjectBundle({ ...cur, version: 0 });
+    const r = await commitProject({ ...copy, version: 0 }, 0);
+    if (r.status !== "success") {
+      setNotices((n) => [...n, commitErrorMessage(r)]);
+      return null;
+    }
+    queue.discard(projectId);
+    void deleteDraft(projectId).catch(() => {});
+    return copy.project.id;
+  }, [projectId, queue]);
 
   const bundle = state.kind === "ready" ? state.bundle : null;
   const categories = useMemo(
@@ -97,8 +161,12 @@ export function useProjectWorkspaceState(projectId: string) {
     [bundle?.settings, bundle?.items, bundle?.fundingSources, categories],
   );
 
+  const saveStatus: SaveStatus = saveState.kind;
+  const saveError = saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
-    bundle && budget ? { bundle, categories, budget, update, saveStatus, saveError, retrySave: flush } : null;
+    bundle && budget
+      ? { bundle, categories, budget, update, saveStatus, saveError, retrySave, reloadLatest, saveAsCopy }
+      : null;
 
   return { status: state.kind, workspace, notices };
 }

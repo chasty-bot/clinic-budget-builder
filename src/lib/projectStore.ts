@@ -1,3 +1,4 @@
+import { isValidQuantity, isValidUnitPrice } from "@/lib/validation";
 import type {
   BudgetItem,
   ClinicProject,
@@ -21,6 +22,8 @@ export interface ProjectBundle {
   customCategories: ExpenseCategory[];
   items: BudgetItem[];
   fundingSources: FundingSource[];
+  /** Persisted version (optimistic lock). Missing on legacy data = version 0. */
+  version?: number;
 }
 
 interface ProjectIndex {
@@ -39,7 +42,11 @@ export interface ProjectRepository {
   listProjects(): ClinicProject[];
   getProject(projectId: string): ProjectBundle | null;
   saveProject(bundle: ProjectBundle): void;
+  writeBundle(bundle: ProjectBundle): void;
+  upsertIndex(bundle: ProjectBundle): void;
+  readVersion(projectId: string): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" };
   deleteProject(projectId: string): void;
+  removeFromIndex(projectId: string): void;
   /** Messages about corrupt data that was backed up and dropped since the last call. */
   takeRecoveryNotices(): string[];
 }
@@ -132,15 +139,44 @@ export class LocalStorageProjectRepository implements ProjectRepository {
     return this.peek(projectId);
   }
 
+  /**
+   * Unlocked low-level write (project key + index). App code must use commitProject /
+   * deleteProjectLocked instead; this exists for the locked paths and for test seeding.
+   */
   saveProject(bundle: ProjectBundle): void {
     this.write(projectKey(bundle.project.id), bundle);
+    this.upsertIndex(bundle);
+  }
+
+  writeBundle(bundle: ProjectBundle): void {
+    this.write(projectKey(bundle.project.id), bundle);
+  }
+
+  upsertIndex(bundle: ProjectBundle): void {
     const index = this.readIndex();
     const others = index.projects.filter((p) => p.id !== bundle.project.id);
     this.write(INDEX_KEY, { schemaVersion: SCHEMA_VERSION, projects: [bundle.project, ...others] });
   }
 
+  /** Raw persisted version read straight from storage (fresh read, no cache). */
+  readVersion(projectId: string): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" } {
+    const raw = this.storage.getItem(projectKey(projectId));
+    if (raw === null) return { kind: "absent" };
+    try {
+      const v = (JSON.parse(raw) as { version?: unknown }).version;
+      if (v === undefined) return { kind: "ok", version: 0 };
+      return typeof v === "number" && Number.isInteger(v) && v >= 0 ? { kind: "ok", version: v } : { kind: "corrupt" };
+    } catch {
+      return { kind: "corrupt" };
+    }
+  }
+
   deleteProject(projectId: string): void {
     this.storage.removeItem(projectKey(projectId));
+    this.removeFromIndex(projectId);
+  }
+
+  removeFromIndex(projectId: string): void {
     const index = this.readIndex();
     this.write(INDEX_KEY, {
       schemaVersion: SCHEMA_VERSION,
@@ -153,6 +189,103 @@ export class LocalStorageProjectRepository implements ProjectRepository {
     this.notices = [];
     return n;
   }
+}
+
+// ---------- Cross-tab locking (Web Locks API) + baseVersion optimistic lock ----------
+
+export type CommitResult =
+  | { status: "success"; savedVersion: number }
+  | { status: "stale_rejected"; currentVersion: number | null }
+  | { status: "locks_unsupported" }
+  | { status: "error"; error: unknown };
+
+export class WebLocksUnsupportedError extends Error {
+  constructor() {
+    super("此瀏覽器不支援跨分頁鎖定（Web Locks API），為避免資料被覆蓋已暫停正式儲存；修改內容仍保留在本機草稿。請改用新版 Chrome、Edge、Firefox 或 Safari。");
+    this.name = "WebLocksUnsupportedError";
+  }
+}
+
+interface LockManagerLike {
+  request<T>(name: string, options: { mode: "exclusive" }, cb: () => T | Promise<T>): Promise<T>;
+}
+
+function getLockManager(): LockManagerLike | null {
+  if (typeof navigator === "undefined") return null;
+  const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+  return locks && typeof locks.request === "function" ? locks : null;
+}
+
+export function webLocksSupported(): boolean {
+  return getLockManager() !== null;
+}
+
+/** Fail closed: without Web Locks no formal write runs. There is no localStorage lease-lock fallback. */
+export function withProjectLock<T>(projectId: string, cb: () => T | Promise<T>): Promise<T> {
+  const locks = getLockManager();
+  if (!locks) return Promise.reject(new WebLocksUnsupportedError());
+  return locks.request(`clinic_builder:lock:${projectId}`, { mode: "exclusive" }, cb);
+}
+
+const INDEX_LOCK = "__index__";
+
+/**
+ * Every formal write of an existing or new project goes through here. Inside the lock the
+ * current version is re-read from storage; the write happens only when baseVersion equals it
+ * (a new project uses baseVersion 0 and requires the key to be absent). A larger local version
+ * number never overrides a baseVersion mismatch.
+ */
+export async function commitProject(
+  bundle: ProjectBundle,
+  baseVersion: number,
+  repository: ProjectRepository = getProjectRepository(),
+): Promise<CommitResult> {
+  const id = bundle.project.id;
+  let result: CommitResult;
+  try {
+    result = await withProjectLock(id, (): CommitResult => {
+      const cur = repository.readVersion(id);
+      if (cur.kind === "corrupt") return { status: "stale_rejected", currentVersion: null };
+      const currentVersion = cur.kind === "absent" ? 0 : cur.version;
+      if (cur.kind === "absent" && baseVersion !== 0) return { status: "stale_rejected", currentVersion: null };
+      if (baseVersion !== currentVersion) return { status: "stale_rejected", currentVersion };
+      const savedVersion = currentVersion + 1;
+      repository.writeBundle({ ...bundle, version: savedVersion });
+      return { status: "success", savedVersion };
+    });
+  } catch (e) {
+    if (e instanceof WebLocksUnsupportedError) return { status: "locks_unsupported" };
+    return { status: "error", error: e };
+  }
+  if (result.status === "success") {
+    try {
+      await withProjectLock(INDEX_LOCK, () => repository.upsertIndex({ ...bundle, version: result.status === "success" ? result.savedVersion : 0 }));
+    } catch {
+      // The index is rebuilt from per-project keys if it ever misses an entry.
+    }
+  }
+  return result;
+}
+
+/** Locked delete: removes the project key, then the index entry. */
+export async function deleteProjectLocked(projectId: string, repository: ProjectRepository = getProjectRepository()): Promise<CommitResult> {
+  try {
+    await withProjectLock(projectId, () => repository.deleteProject(projectId));
+    return { status: "success", savedVersion: 0 };
+  } catch (e) {
+    if (e instanceof WebLocksUnsupportedError) return { status: "locks_unsupported" };
+    return { status: "error", error: e };
+  }
+}
+
+export function persistedVersionOf(bundle: ProjectBundle | null): number {
+  return bundle?.version ?? 0;
+}
+
+export function commitErrorMessage(r: Exclude<CommitResult, { status: "success" }>): string {
+  if (r.status === "stale_rejected") return "其他分頁已儲存較新版本，此次修改未覆蓋正式資料。請重新載入最新版本，或另存為新複本。";
+  if (r.status === "locks_unsupported") return new WebLocksUnsupportedError().message;
+  return r.error instanceof StorageQuotaError ? r.error.message : "儲存失敗，請稍後重試。";
 }
 
 let repo: ProjectRepository | null = null;
@@ -252,8 +385,7 @@ export function isItemFieldComplete(item: BudgetItem, validCategoryIds: Readonly
     item.itemName.trim().length > 0 &&
     validCategoryIds.has(item.expenseCategoryId) &&
     item.unit.trim().length > 0 &&
-    typeof item.quantity === "number" &&
-    item.quantity > 0 &&
-    item.unitPrice !== null
+    isValidQuantity(item.quantity) &&
+    isValidUnitPrice(item.unitPrice)
   );
 }
