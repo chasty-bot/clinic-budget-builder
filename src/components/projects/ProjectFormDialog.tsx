@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { SpecialtyCombobox } from "@/components/SpecialtyCombobox";
 import { PROJECT_STATUS_LABELS } from "@/lib/projectStore";
+import { validateProjectForm } from "@/lib/validation";
 import type { ClinicProject, ProjectStatus } from "@/types/budget";
 
 export interface ProjectFormValues {
@@ -49,7 +50,8 @@ export function ProjectFormDialog({
   }, [open, initial]);
 
   const set = <K extends keyof ProjectFormValues>(k: K, val: ProjectFormValues[K]) => setV((p) => ({ ...p, [k]: val }));
-  const valid = v.projectName.trim() && v.clinicName.trim();
+  const errors = validateProjectForm(v);
+  const valid = Object.keys(errors).length === 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -63,20 +65,23 @@ export function ProjectFormDialog({
           onSubmit={(e) => {
             e.preventDefault();
             setTouched(true);
-            if (valid) onSubmit(v);
+            if (valid) onSubmit({ ...v, projectName: v.projectName.trim(), clinicName: v.clinicName.trim(), specialtyName: v.specialtyName.trim() });
           }}
         >
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="pf-name">專案名稱 *</Label>
-            <Input id="pf-name" value={v.projectName} onChange={(e) => set("projectName", e.target.value)} aria-invalid={touched && !v.projectName.trim()} />
+            <Input id="pf-name" value={v.projectName} onChange={(e) => set("projectName", e.target.value)} aria-invalid={touched && !!errors.projectName} />
+            {touched && errors.projectName && <p className="text-xs text-destructive">{errors.projectName}</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pf-clinic">診所名稱 *</Label>
-            <Input id="pf-clinic" value={v.clinicName} onChange={(e) => set("clinicName", e.target.value)} aria-invalid={touched && !v.clinicName.trim()} />
+            <Input id="pf-clinic" value={v.clinicName} onChange={(e) => set("clinicName", e.target.value)} aria-invalid={touched && !!errors.clinicName} />
+            {touched && errors.clinicName && <p className="text-xs text-destructive">{errors.clinicName}</p>}
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="pf-spec">科別</Label>
+            <Label htmlFor="pf-spec">科別 *</Label>
             <SpecialtyCombobox id="pf-spec" value={v.specialtyName} onChange={(s) => set("specialtyName", s)} />
+            {touched && errors.specialtyName && <p className="text-xs text-destructive">{errors.specialtyName}</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pf-code">案號</Label>
@@ -105,7 +110,7 @@ export function ProjectFormDialog({
             <Label htmlFor="pf-notes">備註</Label>
             <Textarea id="pf-notes" rows={2} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
           </div>
-          {touched && !valid && <p className="text-sm text-destructive sm:col-span-2">請填寫專案名稱與診所名稱。</p>}
+          {touched && !valid && <p className="text-sm text-destructive sm:col-span-2">請填寫專案名稱、診所名稱與科別。</p>}
           <DialogFooter className="sm:col-span-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
             <Button type="submit">{initial ? "儲存變更" : "建立並進入"}</Button>

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { calculateProjectBudget } from "@/engine/budgetCalculator";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
+import { AutosaveQueue } from "@/lib/autosave";
 import { getProjectRepository, StorageQuotaError, type ProjectBundle } from "@/lib/projectStore";
 import type { BudgetSummaryResult, ExpenseCategory } from "@/types/budget";
 
@@ -24,57 +25,57 @@ export function useProjectWorkspaceState(projectId: string) {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
-  const pending = useRef<ProjectBundle | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Latest bundle of the project currently shown; updates read it instead of doing work in a setState updater.
+  const current = useRef<ProjectBundle | null>(null);
+  const queueRef = useRef<AutosaveQueue | null>(null);
+  if (!queueRef.current) {
+    queueRef.current = new AutosaveQueue(getProjectRepository, AUTOSAVE_DELAY_MS, (r) => {
+      if (r.ok) {
+        setSaveStatus("saved");
+        setSaveError(null);
+      } else {
+        setSaveStatus("error");
+        setSaveError(r.error instanceof StorageQuotaError ? r.error.message : "儲存失敗，請稍後重試。");
+      }
+    });
+  }
+  const queue = queueRef.current;
 
   useEffect(() => {
+    // Any edits still pending (e.g. from the previous project) are saved under their own id first,
+    // so the load below always reads the freshest data. Safe to repeat under StrictMode.
+    queue.flush();
     const repo = getProjectRepository();
     const b = repo.getProject(projectId);
+    current.current = b;
     setNotices(repo.takeRecoveryNotices());
     setState(b ? { kind: "ready", bundle: b } : { kind: "missing" });
-  }, [projectId]);
+    return () => {
+      current.current = null;
+      queue.flush();
+    };
+  }, [projectId, queue]);
 
-  const flush = useCallback(() => {
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    const b = pending.current;
-    if (!b) return;
-    try {
-      getProjectRepository().saveProject(b);
-      pending.current = null;
-      setSaveStatus("saved");
-      setSaveError(null);
-    } catch (e) {
-      setSaveStatus("error");
-      setSaveError(e instanceof StorageQuotaError ? e.message : "儲存失敗，請稍後重試。");
-    }
-  }, []);
+  const flush = useCallback(() => queue.flush(), [queue]);
 
   useEffect(() => {
     // Persist pending edits when the tab closes or reloads inside the debounce window.
     window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
+    return () => window.removeEventListener("pagehide", flush);
   }, [flush]);
 
   const update = useCallback(
     (fn: (b: ProjectBundle) => ProjectBundle) => {
-      setState((s) => {
-        if (s.kind !== "ready") return s;
-        const next = fn(s.bundle);
-        const stamped = { ...next, project: { ...next.project, updatedAt: new Date().toISOString() } };
-        pending.current = stamped;
-        return { kind: "ready", bundle: stamped };
-      });
+      const cur = current.current;
+      if (!cur || cur.project.id !== projectId) return;
+      const next = fn(cur);
+      const stamped = { ...next, project: { ...next.project, updatedAt: new Date().toISOString() } };
+      current.current = stamped;
+      setState({ kind: "ready", bundle: stamped });
       setSaveStatus("saving");
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
+      queue.schedule(stamped);
     },
-    [flush],
+    [projectId, queue],
   );
 
   const bundle = state.kind === "ready" ? state.bundle : null;
