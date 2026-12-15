@@ -42,7 +42,8 @@ function openDb(): Promise<IDBDatabase | null> {
       return resolve(null); // e.g. SecurityError in some private-browsing modes
     }
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: "projectId" });
+      if (!req.result.objectStoreNames.contains(STORE))
+        req.result.createObjectStore(STORE, { keyPath: "projectId" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
@@ -122,7 +123,11 @@ export async function getDraft(projectId: string): Promise<unknown> {
  * Marks a draft synced only when the committed revision is at least the draft's revision,
  * so an older successful save never flags a newer unsynced draft.
  */
-export async function markDraftSynced(projectId: string, committedRevision: number, savedVersion: number): Promise<boolean> {
+export async function markDraftSynced(
+  projectId: string,
+  committedRevision: number,
+  savedVersion: number,
+): Promise<boolean> {
   const db = await openDb();
   if (!db) return false;
   return new Promise((resolve, reject) => {
@@ -133,7 +138,12 @@ export async function markDraftSynced(projectId: string, committedRevision: numb
     req.onsuccess = () => {
       const d = req.result as ProjectDraft | undefined;
       if (d && d.revision <= committedRevision) {
-        store.put({ ...d, syncedToMain: true, draftVersion: savedVersion, baseVersion: savedVersion - 1 });
+        store.put({
+          ...d,
+          syncedToMain: true,
+          draftVersion: savedVersion,
+          baseVersion: savedVersion - 1,
+        });
         changed = true;
       }
     };

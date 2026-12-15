@@ -44,7 +44,9 @@ export interface ProjectRepository {
   saveProject(bundle: ProjectBundle): void;
   writeBundle(bundle: ProjectBundle): void;
   upsertIndex(bundle: ProjectBundle): void;
-  readVersion(projectId: string): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" };
+  readVersion(
+    projectId: string,
+  ): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" };
   deleteProject(projectId: string): void;
   removeFromIndex(projectId: string): void;
   /** Messages about corrupt data that was backed up and dropped since the last call. */
@@ -95,7 +97,8 @@ export class LocalStorageProjectRepository implements ProjectRepository {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as ProjectIndex;
-        if (parsed && parsed.schemaVersion === SCHEMA_VERSION && Array.isArray(parsed.projects)) return parsed;
+        if (parsed && parsed.schemaVersion === SCHEMA_VERSION && Array.isArray(parsed.projects))
+          return parsed;
         throw new Error("bad index");
       } catch {
         this.backupCorrupt(INDEX_KEY, raw);
@@ -118,7 +121,8 @@ export class LocalStorageProjectRepository implements ProjectRepository {
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw) as ProjectBundle;
-      if (parsed?.schemaVersion !== SCHEMA_VERSION || !parsed.project || !parsed.settings) throw new Error("bad");
+      if (parsed?.schemaVersion !== SCHEMA_VERSION || !parsed.project || !parsed.settings)
+        throw new Error("bad");
       return {
         ...parsed,
         customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
@@ -159,13 +163,17 @@ export class LocalStorageProjectRepository implements ProjectRepository {
   }
 
   /** Raw persisted version read straight from storage (fresh read, no cache). */
-  readVersion(projectId: string): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" } {
+  readVersion(
+    projectId: string,
+  ): { kind: "absent" } | { kind: "ok"; version: number } | { kind: "corrupt" } {
     const raw = this.storage.getItem(projectKey(projectId));
     if (raw === null) return { kind: "absent" };
     try {
       const v = (JSON.parse(raw) as { version?: unknown }).version;
       if (v === undefined) return { kind: "ok", version: 0 };
-      return typeof v === "number" && Number.isInteger(v) && v >= 0 ? { kind: "ok", version: v } : { kind: "corrupt" };
+      return typeof v === "number" && Number.isInteger(v) && v >= 0
+        ? { kind: "ok", version: v }
+        : { kind: "corrupt" };
     } catch {
       return { kind: "corrupt" };
     }
@@ -201,7 +209,9 @@ export type CommitResult =
 
 export class WebLocksUnsupportedError extends Error {
   constructor() {
-    super("此瀏覽器不支援跨分頁鎖定（Web Locks API），為避免資料被覆蓋已暫停正式儲存；修改內容仍保留在本機草稿。請改用新版 Chrome、Edge、Firefox 或 Safari。");
+    super(
+      "此瀏覽器不支援跨分頁鎖定（Web Locks API），為避免資料被覆蓋已暫停正式儲存；修改內容仍保留在本機草稿。請改用新版 Chrome、Edge、Firefox 或 Safari。",
+    );
     this.name = "WebLocksUnsupportedError";
   }
 }
@@ -247,7 +257,8 @@ export async function commitProject(
       const cur = repository.readVersion(id);
       if (cur.kind === "corrupt") return { status: "stale_rejected", currentVersion: null };
       const currentVersion = cur.kind === "absent" ? 0 : cur.version;
-      if (cur.kind === "absent" && baseVersion !== 0) return { status: "stale_rejected", currentVersion: null };
+      if (cur.kind === "absent" && baseVersion !== 0)
+        return { status: "stale_rejected", currentVersion: null };
       if (baseVersion !== currentVersion) return { status: "stale_rejected", currentVersion };
       const savedVersion = currentVersion + 1;
       repository.writeBundle({ ...bundle, version: savedVersion });
@@ -259,7 +270,12 @@ export async function commitProject(
   }
   if (result.status === "success") {
     try {
-      await withProjectLock(INDEX_LOCK, () => repository.upsertIndex({ ...bundle, version: result.status === "success" ? result.savedVersion : 0 }));
+      await withProjectLock(INDEX_LOCK, () =>
+        repository.upsertIndex({
+          ...bundle,
+          version: result.status === "success" ? result.savedVersion : 0,
+        }),
+      );
     } catch {
       // The index is rebuilt from per-project keys if it ever misses an entry.
     }
@@ -268,7 +284,10 @@ export async function commitProject(
 }
 
 /** Locked delete: removes the project key, then the index entry. */
-export async function deleteProjectLocked(projectId: string, repository: ProjectRepository = getProjectRepository()): Promise<CommitResult> {
+export async function deleteProjectLocked(
+  projectId: string,
+  repository: ProjectRepository = getProjectRepository(),
+): Promise<CommitResult> {
   try {
     await withProjectLock(projectId, () => repository.deleteProject(projectId));
     return { status: "success", savedVersion: 0 };
@@ -283,7 +302,8 @@ export function persistedVersionOf(bundle: ProjectBundle | null): number {
 }
 
 export function commitErrorMessage(r: Exclude<CommitResult, { status: "success" }>): string {
-  if (r.status === "stale_rejected") return "其他分頁已儲存較新版本，此次修改未覆蓋正式資料。請重新載入最新版本，或另存為新複本。";
+  if (r.status === "stale_rejected")
+    return "其他分頁已儲存較新版本，此次修改未覆蓋正式資料。請重新載入最新版本，或另存為新複本。";
   if (r.status === "locks_unsupported") return new WebLocksUnsupportedError().message;
   return r.error instanceof StorageQuotaError ? r.error.message : "儲存失敗，請稍後重試。";
 }
@@ -306,7 +326,10 @@ export interface NewProjectInput {
 }
 
 /** Defaults apply only here, at creation; existing projects keep the user's values. */
-export function createProjectBundle(input: NewProjectInput, now = new Date().toISOString()): ProjectBundle {
+export function createProjectBundle(
+  input: NewProjectInput,
+  now = new Date().toISOString(),
+): ProjectBundle {
   const id = crypto.randomUUID();
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -347,7 +370,10 @@ export function createProjectBundle(input: NewProjectInput, now = new Date().toI
 }
 
 /** Deep copy with fresh UUIDs. System categories are referenced, never copied. */
-export function duplicateProjectBundle(src: ProjectBundle, now = new Date().toISOString()): ProjectBundle {
+export function duplicateProjectBundle(
+  src: ProjectBundle,
+  now = new Date().toISOString(),
+): ProjectBundle {
   const id = crypto.randomUUID();
   const catMap = new Map<string, string>();
   const customCategories = src.customCategories
@@ -375,12 +401,19 @@ export function duplicateProjectBundle(src: ProjectBundle, now = new Date().toIS
       clinicProjectId: id,
       expenseCategoryId: catMap.get(it.expenseCategoryId) ?? it.expenseCategoryId,
     })),
-    fundingSources: src.fundingSources.map((f) => ({ ...f, id: crypto.randomUUID(), clinicProjectId: id })),
+    fundingSources: src.fundingSources.map((f) => ({
+      ...f,
+      id: crypto.randomUUID(),
+      clinicProjectId: id,
+    })),
   };
 }
 
 /** Field completeness only (not an amount check): 0-price items count as complete. */
-export function isItemFieldComplete(item: BudgetItem, validCategoryIds: ReadonlySet<string>): boolean {
+export function isItemFieldComplete(
+  item: BudgetItem,
+  validCategoryIds: ReadonlySet<string>,
+): boolean {
   return (
     item.itemName.trim().length > 0 &&
     validCategoryIds.has(item.expenseCategoryId) &&

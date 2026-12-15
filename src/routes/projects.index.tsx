@@ -1,21 +1,58 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Archive, ArchiveRestore, Copy, MoreHorizontal, Pencil, Plus, Search, Stethoscope, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Copy,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Stethoscope,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ProjectFormDialog, type ProjectFormValues } from "@/components/projects/ProjectFormDialog";
 import {
-  commitErrorMessage, commitProject, createProjectBundle, deleteProjectLocked, duplicateProjectBundle, getProjectRepository,
-  persistedVersionOf, PROJECT_STATUS_LABELS, type CommitResult, type ProjectBundle,
+  commitErrorMessage,
+  commitProject,
+  createProjectBundle,
+  deleteProjectLocked,
+  duplicateProjectBundle,
+  getProjectRepository,
+  persistedVersionOf,
+  PROJECT_STATUS_LABELS,
+  type CommitResult,
+  type ProjectBundle,
 } from "@/lib/projectStore";
 import { getAutosaveQueue } from "@/lib/autosave";
 import { deleteDraft } from "@/lib/projectDraftStore";
@@ -52,8 +89,13 @@ const STATUS_VARIANT: Record<ProjectStatus, string> = {
 function toInput(v: ProjectFormValues) {
   const opt = (s: string) => (s.trim() ? s.trim() : null);
   return {
-    projectName: v.projectName.trim(), clinicName: v.clinicName.trim(), specialtyName: v.specialtyName.trim(),
-    projectCode: opt(v.projectCode), cityDistrict: opt(v.cityDistrict), consultantName: opt(v.consultantName), notes: opt(v.notes),
+    projectName: v.projectName.trim(),
+    clinicName: v.clinicName.trim(),
+    specialtyName: v.specialtyName.trim(),
+    projectCode: opt(v.projectCode),
+    cityDistrict: opt(v.cityDistrict),
+    consultantName: opt(v.consultantName),
+    notes: opt(v.notes),
   };
 }
 
@@ -95,7 +137,11 @@ function ProjectsPage() {
     refresh();
     return r.status === "success";
   };
-  const commitEdit = async (id: string, change: (b: ProjectBundle) => ProjectBundle, ok: string | null) => {
+  const commitEdit = async (
+    id: string,
+    change: (b: ProjectBundle) => ProjectBundle,
+    ok: string | null,
+  ) => {
     const b = getProjectRepository().getProject(id);
     if (!b) return report({ status: "error", error: new Error("missing") }, null);
     return report(await commitProject(change(b), persistedVersionOf(b)), ok);
@@ -105,16 +151,31 @@ function ProjectsPage() {
     const term = q.trim().toLowerCase();
     return (projects ?? [])
       .filter((p) => (status === "all" ? true : p.status === status))
-      .filter((p) =>
-        !term ||
-        [p.projectName, p.clinicName, p.projectCode ?? ""].some((s) => s.toLowerCase().includes(term)),
+      .filter(
+        (p) =>
+          !term ||
+          [p.projectName, p.clinicName, p.projectCode ?? ""].some((s) =>
+            s.toLowerCase().includes(term),
+          ),
       )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [projects, q, status]);
 
   const handleSubmit = (v: ProjectFormValues) => {
     if (editing) {
-      void commitEdit(editing.id, (b) => ({ ...b, project: { ...b.project, ...toInput(v), status: v.status, updatedAt: new Date().toISOString() } }), "專案資訊已更新");
+      void commitEdit(
+        editing.id,
+        (b) => ({
+          ...b,
+          project: {
+            ...b.project,
+            ...toInput(v),
+            status: v.status,
+            updatedAt: new Date().toISOString(),
+          },
+        }),
+        "專案資訊已更新",
+      );
       setFormOpen(false);
       return;
     }
@@ -122,7 +183,11 @@ function ProjectsPage() {
     void commitProject(b, 0).then((r) => {
       if (report(r, null)) {
         setFormOpen(false);
-        void navigate({ to: "/projects/$projectId", params: { projectId: b.project.id }, search: {} });
+        void navigate({
+          to: "/projects/$projectId",
+          params: { projectId: b.project.id },
+          search: {},
+        });
       }
     });
   };
@@ -136,7 +201,11 @@ function ProjectsPage() {
   };
 
   const setStatus = (p: ClinicProject, s: ProjectStatus) =>
-    void commitEdit(p.id, (b) => ({ ...b, project: { ...b.project, status: s, updatedAt: new Date().toISOString() } }), null);
+    void commitEdit(
+      p.id,
+      (b) => ({ ...b, project: { ...b.project, status: s, updatedAt: new Date().toISOString() } }),
+      null,
+    );
 
   return (
     <div className="min-h-screen bg-background">
@@ -146,20 +215,36 @@ function ProjectsPage() {
             <Stethoscope className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Clinic Builder</p>
+            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              Clinic Builder
+            </p>
             <h1 className="truncate text-lg font-semibold">診所開辦專案</h1>
           </div>
-          <Button className="ml-auto" onClick={() => { setEditing(null); setFormOpen(true); }}>
-            <Plus className="mr-1 h-4 w-4" />新增專案
+          <Button
+            className="ml-auto"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="mr-1 h-4 w-4" />
+            新增專案
           </Button>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-6 py-6">
         {unsaved.length > 0 && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-            <span className="min-w-0">有 {unsaved.length} 個專案的修改尚未儲存，請勿關閉或重新整理此頁。</span>
-            <Button size="sm" variant="outline" onClick={() => void queue.flush().then(refresh)}>立即重試儲存</Button>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+          >
+            <span className="min-w-0">
+              有 {unsaved.length} 個專案的修改尚未儲存，請勿關閉或重新整理此頁。
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void queue.flush().then(refresh)}>
+              立即重試儲存
+            </Button>
           </div>
         )}
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -170,70 +255,155 @@ function ProjectsPage() {
               placeholder="搜尋專案名稱、診所名稱或案號"
               aria-label="搜尋專案"
               value={q}
-              onChange={(e) => void navigate({ to: ".", search: (prev) => ({ ...prev, q: e.target.value || undefined }), replace: true })}
+              onChange={(e) =>
+                void navigate({
+                  to: ".",
+                  search: (prev) => ({ ...prev, q: e.target.value || undefined }),
+                  replace: true,
+                })
+              }
             />
           </div>
-          <Select value={status} onValueChange={(s) => void navigate({ to: ".", search: (prev) => ({ ...prev, status: s === "all" ? undefined : s }), replace: true })}>
-            <SelectTrigger className="bg-card sm:w-44" aria-label="狀態篩選"><SelectValue /></SelectTrigger>
+          <Select
+            value={status}
+            onValueChange={(s) =>
+              void navigate({
+                to: ".",
+                search: (prev) => ({ ...prev, status: s === "all" ? undefined : s }),
+                replace: true,
+              })
+            }
+          >
+            <SelectTrigger className="bg-card sm:w-44" aria-label="狀態篩選">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部狀態</SelectItem>
-              {Object.entries(PROJECT_STATUS_LABELS).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}
+              {Object.entries(PROJECT_STATUS_LABELS).map(([k, l]) => (
+                <SelectItem key={k} value={k}>
+                  {l}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
 
         {projects === null ? null : filtered.length === 0 ? (
           <Card className="flex flex-col items-center gap-3 p-12 text-center">
-            <p className="font-medium">{projects.length === 0 ? "尚未建立任何開辦專案" : "沒有符合條件的專案"}</p>
+            <p className="font-medium">
+              {projects.length === 0 ? "尚未建立任何開辦專案" : "沒有符合條件的專案"}
+            </p>
             {projects.length === 0 && (
-              <Button onClick={() => { setEditing(null); setFormOpen(true); }}><Plus className="mr-1 h-4 w-4" />建立第一個專案</Button>
+              <Button
+                onClick={() => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }}
+              >
+                <Plus className="mr-1 h-4 w-4" />
+                建立第一個專案
+              </Button>
             )}
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filtered.map((p) => (
-              <Card key={p.id} className="group flex flex-col gap-3 p-5 transition-shadow hover:shadow-md" data-testid="project-card">
+              <Card
+                key={p.id}
+                className="group flex flex-col gap-3 p-5 transition-shadow hover:shadow-md"
+                data-testid="project-card"
+              >
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-                  <Link to="/projects/$projectId" params={{ projectId: p.id }} search={{}} className="min-w-0">
-                    <h2 className="truncate font-semibold group-hover:text-primary">{p.projectName}</h2>
-                    <p className="truncate text-sm text-muted-foreground">{p.clinicName}{p.specialtyName ? `・${p.specialtyName}` : ""}</p>
+                  <Link
+                    to="/projects/$projectId"
+                    params={{ projectId: p.id }}
+                    search={{}}
+                    className="min-w-0"
+                  >
+                    <h2 className="truncate font-semibold group-hover:text-primary">
+                      {p.projectName}
+                    </h2>
+                    <p className="truncate text-sm text-muted-foreground">
+                      {p.clinicName}
+                      {p.specialtyName ? `・${p.specialtyName}` : ""}
+                    </p>
                   </Link>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label={`${p.projectName} 操作`}><MoreHorizontal className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" aria-label={`${p.projectName} 操作`}>
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => { setEditing(p); setFormOpen(true); }}><Pencil className="mr-2 h-4 w-4" />編輯資訊</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => duplicate(p)}><Copy className="mr-2 h-4 w-4" />複製專案</DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setEditing(p);
+                          setFormOpen(true);
+                        }}
+                      >
+                        <Pencil className="mr-2 h-4 w-4" />
+                        編輯資訊
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => duplicate(p)}>
+                        <Copy className="mr-2 h-4 w-4" />
+                        複製專案
+                      </DropdownMenuItem>
                       {p.status === "archived" ? (
-                        <DropdownMenuItem onSelect={() => setStatus(p, "planning")}><ArchiveRestore className="mr-2 h-4 w-4" />取消封存</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setStatus(p, "planning")}>
+                          <ArchiveRestore className="mr-2 h-4 w-4" />
+                          取消封存
+                        </DropdownMenuItem>
                       ) : (
-                        <DropdownMenuItem onSelect={() => setStatus(p, "archived")}><Archive className="mr-2 h-4 w-4" />封存</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setStatus(p, "archived")}>
+                          <Archive className="mr-2 h-4 w-4" />
+                          封存
+                        </DropdownMenuItem>
                       )}
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive" onSelect={() => setDeleting(p)}><Trash2 className="mr-2 h-4 w-4" />永久刪除</DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="text-destructive"
+                        onSelect={() => setDeleting(p)}
+                      >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        永久刪除
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <Badge variant="secondary" className={STATUS_VARIANT[p.status]}>{PROJECT_STATUS_LABELS[p.status]}</Badge>
-                  {p.projectCode && <span className="text-muted-foreground">案號 {p.projectCode}</span>}
-                  {p.cityDistrict && <span className="text-muted-foreground">{p.cityDistrict}</span>}
+                  <Badge variant="secondary" className={STATUS_VARIANT[p.status]}>
+                    {PROJECT_STATUS_LABELS[p.status]}
+                  </Badge>
+                  {p.projectCode && (
+                    <span className="text-muted-foreground">案號 {p.projectCode}</span>
+                  )}
+                  {p.cityDistrict && (
+                    <span className="text-muted-foreground">{p.cityDistrict}</span>
+                  )}
                 </div>
-                <p className="mt-auto text-xs text-muted-foreground">最後更新 {formatDateTime(p.updatedAt)}</p>
+                <p className="mt-auto text-xs text-muted-foreground">
+                  最後更新 {formatDateTime(p.updatedAt)}
+                </p>
               </Card>
             ))}
           </div>
         )}
       </main>
 
-      <ProjectFormDialog open={formOpen} onOpenChange={setFormOpen} initial={editing} onSubmit={handleSubmit} />
+      <ProjectFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        initial={editing}
+        onSubmit={handleSubmit}
+      />
 
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>永久刪除「{deleting?.projectName}」？</AlertDialogTitle>
-            <AlertDialogDescription>專案的所有設定、明細與資金來源將從此瀏覽器移除，無法復原。若只是暫不使用，建議改用封存。</AlertDialogDescription>
+            <AlertDialogDescription>
+              專案的所有設定、明細與資金來源將從此瀏覽器移除，無法復原。若只是暫不使用，建議改用封存。
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>

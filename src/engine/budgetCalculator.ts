@@ -11,7 +11,7 @@ import type {
   ModuleCategorySummary,
   QuoteStatusBreakdown,
   ValidationIssue,
-} from '../types/budget';
+} from "../types/budget";
 
 /**
  * Exact fixed-point decimal arithmetic using BigInt scaled by 10^4 (0.0001 precision)
@@ -25,11 +25,11 @@ function toScaled(value: number): bigint {
   if (!Number.isFinite(value) || Math.abs(value) >= 1e15) return 0n;
   // Convert via fixed string to avoid binary float representation artifacts
   const fixed = value.toFixed(4);
-  const negative = fixed.startsWith('-');
+  const negative = fixed.startsWith("-");
   const clean = negative ? fixed.slice(1) : fixed;
-  const [intPart, decPart = ''] = clean.split('.');
-  const paddedDec = (decPart + '0000').slice(0, 4);
-  const magnitude = BigInt(intPart ?? '0') * SCALE + BigInt(paddedDec);
+  const [intPart, decPart = ""] = clean.split(".");
+  const paddedDec = (decPart + "0000").slice(0, 4);
+  const magnitude = BigInt(intPart ?? "0") * SCALE + BigInt(paddedDec);
   return negative ? -magnitude : magnitude;
 }
 
@@ -38,9 +38,9 @@ function fromCents(cents: bigint): number {
   const abs = negative ? -cents : cents;
   const intPart = abs / CENTS_SCALE;
   const decPart = abs % CENTS_SCALE;
-  const formatted = `${negative ? '-' : ''}${intPart.toString()}.${decPart
+  const formatted = `${negative ? "-" : ""}${intPart.toString()}.${decPart
     .toString()
-    .padStart(2, '0')}`;
+    .padStart(2, "0")}`;
   return Number(formatted);
 }
 
@@ -112,7 +112,7 @@ function sanitizeNonNegative(
     issues.push({
       field,
       itemId,
-      severity: 'error',
+      severity: "error",
       message: `${field} 包含無效或超出上限的數值，已安全重置為 0。`,
     });
     return 0;
@@ -121,7 +121,7 @@ function sanitizeNonNegative(
     issues.push({
       field,
       itemId,
-      severity: 'error',
+      severity: "error",
       message: `${field} 不可為負數（輸入值：${raw}），已歸零處理。`,
     });
     return 0;
@@ -130,7 +130,7 @@ function sanitizeNonNegative(
     issues.push({
       field,
       itemId,
-      severity: 'warning',
+      severity: "warning",
       message: `${field} 數值（${raw}）高於常見合理範圍（${maxReasonable}），請再次確認。`,
     });
   }
@@ -143,19 +143,8 @@ export function calculateItemSubtotal(
   itemId?: string,
   issues: ValidationIssue[] = [],
 ): { sanitizedQuantity: number; sanitizedUnitPrice: number; subtotal: number } {
-  const sanitizedQuantity = sanitizeNonNegative(
-    quantity,
-    'quantity',
-    issues,
-    itemId,
-    100000,
-  );
-  const sanitizedUnitPrice = sanitizeNonNegative(
-    unitPrice,
-    'unitPrice',
-    issues,
-    itemId,
-  );
+  const sanitizedQuantity = sanitizeNonNegative(quantity, "quantity", issues, itemId, 100000);
+  const sanitizedUnitPrice = sanitizeNonNegative(unitPrice, "unitPrice", issues, itemId);
   const subtotal = multiplyDecimal(sanitizedQuantity, sanitizedUnitPrice);
   return { sanitizedQuantity, sanitizedUnitPrice, subtotal };
 }
@@ -171,25 +160,23 @@ export function calculateProjectBudget(params: {
 
   // 1. Calculate each item subtotal with defensive sanitization
   const calculatedItems: CalculatedBudgetItem[] = items.map((item) => {
-    const { sanitizedQuantity, sanitizedUnitPrice, subtotal } =
-      calculateItemSubtotal(
-        item.quantity,
-        item.unitPrice,
-        item.id,
-        validationIssues,
-      );
+    const { sanitizedQuantity, sanitizedUnitPrice, subtotal } = calculateItemSubtotal(
+      item.quantity,
+      item.unitPrice,
+      item.id,
+      validationIssues,
+    );
 
     // Completion is judged on the raw input, not the sanitized value: quantity finite > 0,
     // unitPrice finite >= 0 (a 0-price gift is complete; null/NaN/Infinity/negative are not).
     const isFilled =
-      typeof item.quantity === 'number' &&
+      typeof item.quantity === "number" &&
       Number.isFinite(item.quantity) &&
       item.quantity > 0 &&
-      typeof item.unitPrice === 'number' &&
+      typeof item.unitPrice === "number" &&
       Number.isFinite(item.unitPrice) &&
       item.unitPrice >= 0;
-    const isFormalQuote =
-      item.quoteStatus === 'quoted' || item.quoteStatus === 'confirmed';
+    const isFormalQuote = item.quoteStatus === "quoted" || item.quoteStatus === "confirmed";
 
     return {
       ...item,
@@ -210,19 +197,19 @@ export function calculateProjectBudget(params: {
 
   for (const item of calculatedItems) {
     switch (item.fundingNature) {
-      case 'one_time':
+      case "one_time":
         oneTimeValues.push(item.subtotal);
         break;
-      case 'deposit':
+      case "deposit":
         depositValues.push(item.subtotal);
         break;
-      case 'prepaid':
+      case "prepaid":
         prepaidValues.push(item.subtotal);
         break;
-      case 'initial_inventory':
+      case "initial_inventory":
         initialInventoryValues.push(item.subtotal);
         break;
-      case 'other_pre_opening':
+      case "other_pre_opening":
         otherPreOpeningValues.push(item.subtotal);
         break;
     }
@@ -236,7 +223,7 @@ export function calculateProjectBudget(params: {
   const otherPreOpeningTotal = sumDecimals(otherPreOpeningValues);
   const otherUnclassifiedFunds = sanitizeNonNegative(
     settings.otherUnclassifiedFunds,
-    'otherUnclassifiedFunds',
+    "otherUnclassifiedFunds",
     validationIssues,
   );
 
@@ -253,39 +240,33 @@ export function calculateProjectBudget(params: {
   // 3. Working capital (independent from Indicator A & B)
   const monthlyWorkingCapital = sanitizeNonNegative(
     settings.monthlyWorkingCapital,
-    'monthlyWorkingCapital',
+    "monthlyWorkingCapital",
     validationIssues,
   );
   const reserveMonths = sanitizeNonNegative(
     settings.reserveMonths,
-    'reserveMonths',
+    "reserveMonths",
     validationIssues,
     undefined,
     60,
   );
-  const workingCapitalTotal = multiplyDecimal(
-    monthlyWorkingCapital,
-    reserveMonths,
-  );
+  const workingCapitalTotal = multiplyDecimal(monthlyWorkingCapital, reserveMonths);
 
   // 4. Contingency (Phase 1 default base = Indicator A: one_time startup cost)
-  const contingencyBase: ContingencyBase =
-    settings.contingencyBase ?? 'indicator_a_one_time';
+  const contingencyBase: ContingencyBase = settings.contingencyBase ?? "indicator_a_one_time";
   const contingencyBaseAmount =
-    contingencyBase === 'indicator_a_one_time'
-      ? oneTimeStartupCost
-      : preOpeningSubtotal;
+    contingencyBase === "indicator_a_one_time" ? oneTimeStartupCost : preOpeningSubtotal;
 
   const contingencyValue = sanitizeNonNegative(
     settings.contingencyValue,
-    'contingencyValue',
+    "contingencyValue",
     validationIssues,
     undefined,
-    settings.contingencyType === 'percent' ? 100 : undefined,
+    settings.contingencyType === "percent" ? 100 : undefined,
   );
 
   const contingencyAmount =
-    settings.contingencyType === 'fixed'
+    settings.contingencyType === "fixed"
       ? sumDecimals([contingencyValue])
       : multiplyByPercent(contingencyBaseAmount, contingencyValue);
 
@@ -293,10 +274,7 @@ export function calculateProjectBudget(params: {
   const preOpeningCapitalRequired = sumDecimals([preOpeningSubtotal, contingencyAmount]);
 
   // 指標 C：建議準備總資金 = 指標 B + 週轉金（預備金已含於 B，不重複計入）
-  const recommendedTotalFunding = sumDecimals([
-    preOpeningCapitalRequired,
-    workingCapitalTotal,
-  ]);
+  const recommendedTotalFunding = sumDecimals([preOpeningCapitalRequired, workingCapitalTotal]);
 
   // 5. Funding sources (completely separated; NEVER reduces A, B, or C)
   const equityOwnerValues: number[] = [];
@@ -304,36 +282,24 @@ export function calculateProjectBudget(params: {
   const otherInvestmentValues: number[] = [];
 
   for (const fs of fundingSources) {
-    const amt = sanitizeNonNegative(
-      fs.committedAmount,
-      'committedAmount',
-      validationIssues,
-      fs.id,
-    );
-    if (fs.fundingType === 'equity_owner') equityOwnerValues.push(amt);
-    else if (fs.fundingType === 'bank_loan') bankLoanValues.push(amt);
+    const amt = sanitizeNonNegative(fs.committedAmount, "committedAmount", validationIssues, fs.id);
+    if (fs.fundingType === "equity_owner") equityOwnerValues.push(amt);
+    else if (fs.fundingType === "bank_loan") bankLoanValues.push(amt);
     else otherInvestmentValues.push(amt);
   }
 
   const equityOwnerTotal = sumDecimals(equityOwnerValues);
   const bankLoanTotal = sumDecimals(bankLoanValues);
   const otherInvestmentTotal = sumDecimals(otherInvestmentValues);
-  const totalPlannedFunding = sumDecimals([
-    equityOwnerTotal,
-    bankLoanTotal,
-    otherInvestmentTotal,
-  ]);
+  const totalPlannedFunding = sumDecimals([equityOwnerTotal, bankLoanTotal, otherInvestmentTotal]);
 
-  const fundingGap = subtractDecimals(
-    recommendedTotalFunding,
-    totalPlannedFunding,
-  );
-  let fundingGapStatus: FundingGapStatus = 'balanced';
+  const fundingGap = subtractDecimals(recommendedTotalFunding, totalPlannedFunding);
+  let fundingGapStatus: FundingGapStatus = "balanced";
   let fundingSurplus = 0;
   if (fundingGap > 0) {
-    fundingGapStatus = 'shortfall';
+    fundingGapStatus = "shortfall";
   } else if (fundingGap < 0) {
-    fundingGapStatus = 'surplus';
+    fundingGapStatus = "surplus";
     fundingSurplus = Math.abs(fundingGap);
   }
 
@@ -349,9 +315,7 @@ export function calculateProjectBudget(params: {
     ([moduleGroup, list]) => {
       const subtotal = sumDecimals(list.map((i) => i.subtotal));
       const percentageOfPreOpening =
-        preOpeningSubtotal > 0
-          ? multiplyDecimal(subtotal / preOpeningSubtotal, 100)
-          : 0;
+        preOpeningSubtotal > 0 ? multiplyDecimal(subtotal / preOpeningSubtotal, 100) : 0;
       return {
         moduleGroup,
         itemCount: list.length,
@@ -375,47 +339,37 @@ export function calculateProjectBudget(params: {
     catTotals.set(item.expenseCategoryId, list);
   }
 
-  const byCategory: ExpenseCategorySummary[] = Array.from(
-    catTotals.entries(),
-  ).map(([expenseCategoryId, list]) => {
-    const cat = categoryNameMap.get(expenseCategoryId);
-    return {
-      expenseCategoryId,
-      categoryName: cat?.name ?? '未分類項目',
-      moduleGroup: cat?.moduleGroup ?? list[0]!.moduleGroup,
-      itemCount: list.length,
-      subtotal: sumDecimals(list.map((i) => i.subtotal)),
-    };
-  });
+  const byCategory: ExpenseCategorySummary[] = Array.from(catTotals.entries()).map(
+    ([expenseCategoryId, list]) => {
+      const cat = categoryNameMap.get(expenseCategoryId);
+      return {
+        expenseCategoryId,
+        categoryName: cat?.name ?? "未分類項目",
+        moduleGroup: cat?.moduleGroup ?? list[0]!.moduleGroup,
+        itemCount: list.length,
+        subtotal: sumDecimals(list.map((i) => i.subtotal)),
+      };
+    },
+  );
 
   // 8. Quote status breakdown (separate from completion rate)
   const estimatedAmount = sumDecimals(
-    calculatedItems
-      .filter((i) => i.quoteStatus === 'estimated')
-      .map((i) => i.subtotal),
+    calculatedItems.filter((i) => i.quoteStatus === "estimated").map((i) => i.subtotal),
   );
   const inquiringAmount = sumDecimals(
-    calculatedItems
-      .filter((i) => i.quoteStatus === 'inquiring')
-      .map((i) => i.subtotal),
+    calculatedItems.filter((i) => i.quoteStatus === "inquiring").map((i) => i.subtotal),
   );
   const quotedAmount = sumDecimals(
-    calculatedItems
-      .filter((i) => i.quoteStatus === 'quoted')
-      .map((i) => i.subtotal),
+    calculatedItems.filter((i) => i.quoteStatus === "quoted").map((i) => i.subtotal),
   );
   const confirmedAmount = sumDecimals(
-    calculatedItems
-      .filter((i) => i.quoteStatus === 'confirmed')
-      .map((i) => i.subtotal),
+    calculatedItems.filter((i) => i.quoteStatus === "confirmed").map((i) => i.subtotal),
   );
   const formalQuoteAmount = sumDecimals([quotedAmount, confirmedAmount]);
   const estimateOnlyAmount = sumDecimals([estimatedAmount, inquiringAmount]);
   const totalItemsAmount = sumDecimals([formalQuoteAmount, estimateOnlyAmount]);
   const formalQuoteRatioPercent =
-    totalItemsAmount > 0
-      ? multiplyDecimal(formalQuoteAmount / totalItemsAmount, 100)
-      : 0;
+    totalItemsAmount > 0 ? multiplyDecimal(formalQuoteAmount / totalItemsAmount, 100) : 0;
 
   const quoteBreakdown: QuoteStatusBreakdown = {
     estimatedAmount,
@@ -430,16 +384,10 @@ export function calculateProjectBudget(params: {
   // 9. Budget completion (filled items vs total items, independent of quote status)
   const totalItemCount = calculatedItems.length;
   const filledItemCount = calculatedItems.filter((i) => i.isFilled).length;
-  const unfilledItemIds = calculatedItems
-    .filter((i) => !i.isFilled)
-    .map((i) => i.id);
-  const unconfirmedItemIds = calculatedItems
-    .filter((i) => !i.isFormalQuote)
-    .map((i) => i.id);
+  const unfilledItemIds = calculatedItems.filter((i) => !i.isFilled).map((i) => i.id);
+  const unconfirmedItemIds = calculatedItems.filter((i) => !i.isFormalQuote).map((i) => i.id);
   const completionRatePercent =
-    totalItemCount > 0
-      ? multiplyDecimal(filledItemCount / totalItemCount, 100)
-      : 0;
+    totalItemCount > 0 ? multiplyDecimal(filledItemCount / totalItemCount, 100) : 0;
 
   return {
     items: calculatedItems,

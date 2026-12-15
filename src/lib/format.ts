@@ -18,5 +18,7 @@ export function formatPercent(value: number | null | undefined): string {
 
 export function formatDateTime(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(d.getTime())
+    ? "—"
+    : d.toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
 }

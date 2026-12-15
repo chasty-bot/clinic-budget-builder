@@ -9,3 +9,6 @@
 - Every formal write (save, autosave, create, duplicate, save-as-copy, status change, delete) goes through `commitProject`/`deleteProjectLocked`: Web Lock per project id, re-read version, write only if baseVersion === currentVersion. No Web Locks = fail closed; never a localStorage lease lock; `saveProject` is unlocked and only for test seeding. Why: cross-tab writes must not silently overwrite newer data.
 - IndexedDB (src/lib/projectDraftStore.ts) is the local draft layer only; results settle on transaction oncomplete/onabort; recovery arbitration compares draftVersion vs persisted version, never updatedAt. Why: crash protection without a second formal store.
 - Form rules live in `src/lib/validation.ts`; invalid basic-info values are kept in the field and never passed to `update()`. Why: illegal data must not reach storage.
+- The budget `useMemo` depends only on `settings`, `items`, `fundingSources` and `categories` (locals read from bundle), never the whole bundle. Why: name/notes edits must not recompute the budget (test WS01).
+- shadcn/ui files silence `react-refresh/only-export-components` with per-line `eslint-disable-next-line` comments; never disable the rule globally. Why: minimal, local lint exceptions.
+- Lint must stay at 0 errors / 0 warnings; Prettier-format a file in the same change that edits it. Why: Phase 1B acceptance baseline.

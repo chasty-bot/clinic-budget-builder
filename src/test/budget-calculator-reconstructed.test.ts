@@ -6,23 +6,61 @@
  */
 import { describe, expect, it } from "vitest";
 import { calculateProjectBudget } from "@/engine/budgetCalculator";
-import type { BudgetItem, ClinicSettings, FundingNature, FundingSource, QuoteStatus } from "@/types/budget";
+import type {
+  BudgetItem,
+  ClinicSettings,
+  FundingNature,
+  FundingSource,
+  QuoteStatus,
+} from "@/types/budget";
 
 const settings = (o: Partial<ClinicSettings> = {}): ClinicSettings => ({
-  id: "s", clinicProjectId: "p", spaceAreaPing: null, examRoomsCount: null, staffCount: null,
-  monthlyWorkingCapital: null, reserveMonths: 3, contingencyType: "percent", contingencyValue: 10,
-  contingencyBase: "indicator_a_one_time", otherUnclassifiedFunds: null, ...o,
+  id: "s",
+  clinicProjectId: "p",
+  spaceAreaPing: null,
+  examRoomsCount: null,
+  staffCount: null,
+  monthlyWorkingCapital: null,
+  reserveMonths: 3,
+  contingencyType: "percent",
+  contingencyValue: 10,
+  contingencyBase: "indicator_a_one_time",
+  otherUnclassifiedFunds: null,
+  ...o,
 });
 let n = 0;
-const item = (quantity: number | null, unitPrice: number | null, o: { nature?: FundingNature; quote?: QuoteStatus; id?: string } = {}): BudgetItem => ({
-  id: o.id ?? `i${++n}`, clinicProjectId: "p", expenseCategoryId: "sys-x", moduleGroup: "M3_space", itemName: "項目",
-  fundingNature: o.nature ?? "one_time", quoteStatus: o.quote ?? "estimated", quantity, unit: "式", unitPrice, sortOrder: n,
+const item = (
+  quantity: number | null,
+  unitPrice: number | null,
+  o: { nature?: FundingNature; quote?: QuoteStatus; id?: string } = {},
+): BudgetItem => ({
+  id: o.id ?? `i${++n}`,
+  clinicProjectId: "p",
+  expenseCategoryId: "sys-x",
+  moduleGroup: "M3_space",
+  itemName: "項目",
+  fundingNature: o.nature ?? "one_time",
+  quoteStatus: o.quote ?? "estimated",
+  quantity,
+  unit: "式",
+  unitPrice,
+  sortOrder: n,
 });
-const fund = (fundingType: FundingSource["fundingType"], committedAmount: number): FundingSource => ({
-  id: `f${++n}`, clinicProjectId: "p", sourceName: "x", fundingType, committedAmount,
+const fund = (
+  fundingType: FundingSource["fundingType"],
+  committedAmount: number,
+): FundingSource => ({
+  id: `f${++n}`,
+  clinicProjectId: "p",
+  sourceName: "x",
+  fundingType,
+  committedAmount,
 });
-const calc = (items: BudgetItem[], s: Partial<ClinicSettings> = {}, fundingSources: FundingSource[] = []) =>
-  calculateProjectBudget({ settings: settings(s), categories: [], items, fundingSources });
+const calc = (
+  items: BudgetItem[],
+  s: Partial<ClinicSettings> = {},
+  fundingSources: FundingSource[] = [],
+) => calculateProjectBudget({ settings: settings(s), categories: [], items, fundingSources });
 
 const mixed = () => [
   item(1, 100000, { nature: "one_time" }),
@@ -31,7 +69,11 @@ const mixed = () => [
   item(1, 5000, { nature: "initial_inventory" }),
   item(1, 3000, { nature: "other_pre_opening" }),
 ];
-const mixedSettings = { otherUnclassifiedFunds: 2000, monthlyWorkingCapital: 50000, reserveMonths: 3 };
+const mixedSettings = {
+  otherUnclassifiedFunds: 2000,
+  monthlyWorkingCapital: 50000,
+  reserveMonths: 3,
+};
 
 describe("Phase 1A reconstructed (TC01–TC08)", () => {
   it("TC01 fixed-point precision: 0.1 + 0.2 = 0.3 and 19.99 × 3 = 59.97 exactly", () => {
@@ -42,7 +84,12 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
   it("TC02 deposit / prepaid / inventory stay out of A; contingency in B; working capital only in C", () => {
     const r = calc(mixed(), mixedSettings);
     expect(r.oneTimeStartupCost).toBe(100000); // A
-    expect([r.depositTotal, r.prepaidTotal, r.initialInventoryTotal, r.otherPreOpeningTotal]).toEqual([20000, 10000, 5000, 3000]);
+    expect([
+      r.depositTotal,
+      r.prepaidTotal,
+      r.initialInventoryTotal,
+      r.otherPreOpeningTotal,
+    ]).toEqual([20000, 10000, 5000, 3000]);
     expect(r.contingencyAmount).toBe(10000); // 10% × A
     expect(r.preOpeningCapitalRequired).toBe(150000); // B = S 140000 + 10000
     expect(r.workingCapitalTotal).toBe(150000);
@@ -50,7 +97,10 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
   });
 
   it("TC03 fixed vs percent contingency and both percent bases", () => {
-    expect(calc(mixed(), { ...mixedSettings, contingencyType: "fixed", contingencyValue: 25000 }).preOpeningCapitalRequired).toBe(165000);
+    expect(
+      calc(mixed(), { ...mixedSettings, contingencyType: "fixed", contingencyValue: 25000 })
+        .preOpeningCapitalRequired,
+    ).toBe(165000);
     const onS = calc(mixed(), { ...mixedSettings, contingencyBase: "indicator_b_pre_opening" });
     expect(onS.contingencyBaseAmount).toBe(140000);
     expect(onS.contingencyAmount).toBe(14000);
@@ -61,12 +111,22 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
   });
 
   it("TC04 funding sources never reduce A/B/C; gap, balance and surplus", () => {
-    const balanced = calc(mixed(), mixedSettings, [fund("equity_owner", 200000), fund("bank_loan", 100000)]);
-    expect([balanced.oneTimeStartupCost, balanced.preOpeningCapitalRequired, balanced.recommendedTotalFunding]).toEqual([100000, 150000, 300000]);
+    const balanced = calc(mixed(), mixedSettings, [
+      fund("equity_owner", 200000),
+      fund("bank_loan", 100000),
+    ]);
+    expect([
+      balanced.oneTimeStartupCost,
+      balanced.preOpeningCapitalRequired,
+      balanced.recommendedTotalFunding,
+    ]).toEqual([100000, 150000, 300000]);
     expect(balanced.fundingGapStatus).toBe("balanced");
     const short = calc(mixed(), mixedSettings, [fund("equity_owner", 250000)]);
     expect([short.fundingGapStatus, short.fundingGap]).toEqual(["shortfall", 50000]);
-    const surplus = calc(mixed(), mixedSettings, [fund("equity_owner", 250000), fund("bank_loan", 100000)]);
+    const surplus = calc(mixed(), mixedSettings, [
+      fund("equity_owner", 250000),
+      fund("bank_loan", 100000),
+    ]);
     expect([surplus.fundingGapStatus, surplus.fundingSurplus]).toEqual(["surplus", 50000]);
   });
 
@@ -105,20 +165,26 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
   });
 
   it("TC07 negative quantity / price, NaN and Infinity are never complete and never pollute A/B/C", () => {
-    const r = calc([
-      item(1, 1000, { id: "ok" }),
-      item(-2, 100, { id: "negQty" }),
-      item(1, -500, { id: "negPrice" }),
-      item(Number.NaN, 100, { id: "nan" }),
-      item(1, Number.POSITIVE_INFINITY, { id: "inf" }),
-    ], { monthlyWorkingCapital: 0 });
-    for (const id of ["negQty", "negPrice", "nan", "inf"]) expect(r.items.find((i) => i.id === id)?.isFilled).toBe(false);
+    const r = calc(
+      [
+        item(1, 1000, { id: "ok" }),
+        item(-2, 100, { id: "negQty" }),
+        item(1, -500, { id: "negPrice" }),
+        item(Number.NaN, 100, { id: "nan" }),
+        item(1, Number.POSITIVE_INFINITY, { id: "inf" }),
+      ],
+      { monthlyWorkingCapital: 0 },
+    );
+    for (const id of ["negQty", "negPrice", "nan", "inf"])
+      expect(r.items.find((i) => i.id === id)?.isFilled).toBe(false);
     expect(r.items.find((i) => i.id === "ok")?.isFilled).toBe(true);
     expect(r.oneTimeStartupCost).toBe(1000);
     expect(r.preOpeningCapitalRequired).toBe(1100);
     expect(r.recommendedTotalFunding).toBe(1100);
-    for (const v of [r.oneTimeStartupCost, r.preOpeningCapitalRequired, r.recommendedTotalFunding]) expect(Number.isFinite(v) && v >= 0).toBe(true);
-    for (const id of ["negQty", "negPrice", "nan", "inf"]) expect(r.validationIssues.some((i) => i.itemId === id && i.severity === "error")).toBe(true);
+    for (const v of [r.oneTimeStartupCost, r.preOpeningCapitalRequired, r.recommendedTotalFunding])
+      expect(Number.isFinite(v) && v >= 0).toBe(true);
+    for (const id of ["negQty", "negPrice", "nan", "inf"])
+      expect(r.validationIssues.some((i) => i.itemId === id && i.severity === "error")).toBe(true);
     // raw inputs are kept; only the sanitized copy is zeroed
     expect(r.items.find((i) => i.id === "negQty")?.quantity).toBe(-2);
     expect(r.items.find((i) => i.id === "negQty")?.sanitizedQuantity).toBe(0);

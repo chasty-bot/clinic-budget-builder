@@ -1,7 +1,16 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { createProjectBundle, getProjectRepository, LocalStorageProjectRepository } from "@/lib/projectStore";
-import { nonNegative, nonNegativeInteger, requiredText, validateProjectForm } from "@/lib/validation";
+import {
+  createProjectBundle,
+  getProjectRepository,
+  LocalStorageProjectRepository,
+} from "@/lib/projectStore";
+import {
+  nonNegative,
+  nonNegativeInteger,
+  requiredText,
+  validateProjectForm,
+} from "@/lib/validation";
 import { AUTOSAVE_DELAY_MS, useProjectWorkspaceState } from "@/hooks/use-project-workspace";
 
 const base = { projectName: "P", clinicName: "C", specialtyName: "牙科" };
@@ -63,7 +72,9 @@ describe("autosave across project switches", () => {
 
   it("8. fast A → B → A switching keeps each project's data in its own key", () => {
     const { repo, a, b } = seed();
-    const { result, rerender } = renderHook(({ id }) => useProjectWorkspaceState(id), { initialProps: { id: a } });
+    const { result, rerender } = renderHook(({ id }) => useProjectWorkspaceState(id), {
+      initialProps: { id: a },
+    });
     act(() => setPing(result.current.workspace, 11));
     rerender({ id: b }); // inside the 400ms window
     expect(result.current.workspace?.bundle.project.id).toBe(b);
@@ -77,7 +88,9 @@ describe("autosave across project switches", () => {
 
   it("9. leaving a project inside the debounce window does not lose its pending edit", () => {
     const { repo, a, b } = seed();
-    const { result, rerender, unmount } = renderHook(({ id }) => useProjectWorkspaceState(id), { initialProps: { id: a } });
+    const { result, rerender, unmount } = renderHook(({ id }) => useProjectWorkspaceState(id), {
+      initialProps: { id: a },
+    });
     act(() => setPing(result.current.workspace, 33));
     expect(repo.getProject(a)?.settings.spaceAreaPing).toBeNull(); // not saved yet (debounced)
     rerender({ id: b });

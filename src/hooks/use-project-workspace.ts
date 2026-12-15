@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { calculateProjectBudget } from "@/engine/budgetCalculator";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
@@ -11,7 +19,13 @@ import {
   persistedVersionOf,
   type ProjectBundle,
 } from "@/lib/projectStore";
-import { deleteDraft, getDraft, nextRevision, putDraft, resolveDraft } from "@/lib/projectDraftStore";
+import {
+  deleteDraft,
+  getDraft,
+  nextRevision,
+  putDraft,
+  resolveDraft,
+} from "@/lib/projectDraftStore";
 import type { BudgetSummaryResult, ExpenseCategory } from "@/types/budget";
 
 export { AUTOSAVE_DELAY_MS };
@@ -31,7 +45,8 @@ export interface Workspace {
   saveAsCopy: () => Promise<string | null>;
 }
 
-type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; bundle: ProjectBundle };
+type LoadState =
+  { kind: "loading" } | { kind: "missing" } | { kind: "ready"; bundle: ProjectBundle };
 
 export function useProjectWorkspaceState(projectId: string) {
   const queue = getAutosaveQueue();
@@ -48,7 +63,8 @@ export function useProjectWorkspaceState(projectId: string) {
     const repo = getProjectRepository();
     const persisted = repo.getProject(projectId);
     const pending = queue.getPending(projectId);
-    if (persisted && queue.getBaseVersion(projectId) === undefined) queue.setBaseVersion(projectId, persistedVersionOf(persisted));
+    if (persisted && queue.getBaseVersion(projectId) === undefined)
+      queue.setBaseVersion(projectId, persistedVersionOf(persisted));
     // Re-entering a project prefers its in-memory pending bundle (failed or conflicting save).
     const b = pending ?? persisted;
     current.current = b;
@@ -62,7 +78,10 @@ export function useProjectWorkspaceState(projectId: string) {
         .then((draft) => {
           if (!alive) return;
           const v = repo.readVersion(projectId);
-          const decision = resolveDraft(draft, v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null);
+          const decision = resolveDraft(
+            draft,
+            v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null,
+          );
           if (decision.use === "draft") {
             const recovered = decision.draft.bundle;
             current.current = recovered;
@@ -72,7 +91,10 @@ export function useProjectWorkspaceState(projectId: string) {
             setNotices((n) => [...n, "已從本機草稿復原尚未儲存的修改。"]);
           } else if (decision.reason === "conflict") {
             try {
-              localStorage.setItem(`${KEY_PREFIX}draft_conflict_backup:${projectId}:${Date.now()}`, JSON.stringify(decision.isolated));
+              localStorage.setItem(
+                `${KEY_PREFIX}draft_conflict_backup:${projectId}:${Date.now()}`,
+                JSON.stringify(decision.isolated),
+              );
             } catch {
               // best effort
             }
@@ -99,7 +121,10 @@ export function useProjectWorkspaceState(projectId: string) {
       const cur = current.current;
       if (!cur || cur.project.id !== projectId) return;
       const next = fn(cur);
-      const stamped = { ...next, project: { ...next.project, updatedAt: new Date().toISOString() } };
+      const stamped = {
+        ...next,
+        project: { ...next.project, updatedAt: new Date().toISOString() },
+      };
       current.current = stamped;
       setState({ kind: "ready", bundle: stamped });
       const revision = nextRevision();
@@ -147,25 +172,35 @@ export function useProjectWorkspaceState(projectId: string) {
     () => [...SYSTEM_CATEGORIES, ...(bundle?.customCategories ?? [])],
     [bundle?.customCategories],
   );
-  // The single place amounts are computed.
+  // The single place amounts are computed. Only the calculation inputs are dependencies, so
+  // edits to unrelated fields (name, notes, updatedAt) do not recompute the budget.
+  const settings = bundle?.settings;
+  const items = bundle?.items;
+  const fundingSources = bundle?.fundingSources;
   const budget = useMemo(
     () =>
-      bundle
-        ? calculateProjectBudget({
-            settings: bundle.settings,
-            categories,
-            items: bundle.items,
-            fundingSources: bundle.fundingSources,
-          })
+      settings && items && fundingSources
+        ? calculateProjectBudget({ settings, categories, items, fundingSources })
         : null,
-    [bundle?.settings, bundle?.items, bundle?.fundingSources, categories],
+    [settings, items, fundingSources, categories],
   );
 
   const saveStatus: SaveStatus = saveState.kind;
-  const saveError = saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
+  const saveError =
+    saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
     bundle && budget
-      ? { bundle, categories, budget, update, saveStatus, saveError, retrySave, reloadLatest, saveAsCopy }
+      ? {
+          bundle,
+          categories,
+          budget,
+          update,
+          saveStatus,
+          saveError,
+          retrySave,
+          reloadLatest,
+          saveAsCopy,
+        }
       : null;
 
   return { status: state.kind, workspace, notices };

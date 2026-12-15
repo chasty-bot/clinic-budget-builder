@@ -133,7 +133,8 @@ export class AutosaveQueue {
         this.pending.delete(id);
         this.states.set(id, { kind: "saved" });
       }
-      if (entry.revision > 0) void markDraftSynced(id, entry.revision, r.savedVersion).catch(() => {});
+      if (entry.revision > 0)
+        void markDraftSynced(id, entry.revision, r.savedVersion).catch(() => {});
     } else if (r.status === "stale_rejected") {
       this.states.set(id, { kind: "conflict", message: commitErrorMessage(r) });
     } else {

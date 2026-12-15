@@ -21,7 +21,9 @@ export interface ProjectFormRequired {
   specialtyName: string;
 }
 
-export function validateProjectForm(v: ProjectFormRequired): Partial<Record<keyof ProjectFormRequired, string>> {
+export function validateProjectForm(
+  v: ProjectFormRequired,
+): Partial<Record<keyof ProjectFormRequired, string>> {
   const errors: Partial<Record<keyof ProjectFormRequired, string>> = {};
   const p = requiredText(v.projectName, "專案名稱");
   const c = requiredText(v.clinicName, "診所名稱");

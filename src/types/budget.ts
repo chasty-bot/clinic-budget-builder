@@ -1,41 +1,20 @@
-export type KnownModuleGroup =
-  | 'M3_space'
-  | 'M4_equipment'
-  | 'M5_admin'
-  | 'M6_pre_opening';
+export type KnownModuleGroup = "M3_space" | "M4_equipment" | "M5_admin" | "M6_pre_opening";
 
 /** Extensible string so future modules can be added without breaking schema */
 export type ModuleGroup = KnownModuleGroup | (string & {});
 
 export type FundingNature =
-  | 'one_time'
-  | 'deposit'
-  | 'prepaid'
-  | 'initial_inventory'
-  | 'other_pre_opening';
+  "one_time" | "deposit" | "prepaid" | "initial_inventory" | "other_pre_opening";
 
-export type QuoteStatus =
-  | 'estimated'
-  | 'inquiring'
-  | 'quoted'
-  | 'confirmed';
+export type QuoteStatus = "estimated" | "inquiring" | "quoted" | "confirmed";
 
-export type FundingType =
-  | 'equity_owner'
-  | 'bank_loan'
-  | 'other_investment';
+export type FundingType = "equity_owner" | "bank_loan" | "other_investment";
 
-export type ContingencyType = 'percent' | 'fixed';
+export type ContingencyType = "percent" | "fixed";
 
-export type ContingencyBase =
-  | 'indicator_a_one_time'
-  | 'indicator_b_pre_opening';
+export type ContingencyBase = "indicator_a_one_time" | "indicator_b_pre_opening";
 
-export type ProjectStatus =
-  | 'planning'
-  | 'in_progress'
-  | 'completed'
-  | 'archived';
+export type ProjectStatus = "planning" | "in_progress" | "completed" | "archived";
 
 export interface ClinicProject {
   id: string;
@@ -111,7 +90,7 @@ export interface FundingSource {
 export interface ValidationIssue {
   field: string;
   itemId?: string | undefined;
-  severity: 'warning' | 'error';
+  severity: "warning" | "error";
   message: string;
 }
 
@@ -156,7 +135,7 @@ export interface FundingSourceSummary {
   totalPlannedFunding: number;
 }
 
-export type FundingGapStatus = 'shortfall' | 'balanced' | 'surplus';
+export type FundingGapStatus = "shortfall" | "balanced" | "surplus";
 
 export interface BudgetSummaryResult {
   items: CalculatedBudgetItem[];
@@ -200,29 +179,29 @@ export interface BudgetSummaryResult {
 }
 
 export const COMMON_SPECIALTY_TEMPLATES: readonly string[] = [
-  '一般科／家醫科',
-  '牙科',
-  '皮膚科／醫美',
-  '眼科',
-  '耳鼻喉科',
-  '小兒科',
-  '骨科／復健科',
-  '婦產科',
-  '中醫科',
-  '身心科',
+  "一般科／家醫科",
+  "牙科",
+  "皮膚科／醫美",
+  "眼科",
+  "耳鼻喉科",
+  "小兒科",
+  "骨科／復健科",
+  "婦產科",
+  "中醫科",
+  "身心科",
 ];
 
 export const FUNDING_NATURE_LABELS: Record<FundingNature, string> = {
-  one_time: '一次性支出',
-  deposit: '押金',
-  prepaid: '預付費用',
-  initial_inventory: '初期備貨',
-  other_pre_opening: '其他開業前資金',
+  one_time: "一次性支出",
+  deposit: "押金",
+  prepaid: "預付費用",
+  initial_inventory: "初期備貨",
+  other_pre_opening: "其他開業前資金",
 };
 
 export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
-  estimated: '初步估算',
-  inquiring: '已詢價',
-  quoted: '已取得報價',
-  confirmed: '已確認',
+  estimated: "初步估算",
+  inquiring: "已詢價",
+  quoted: "已取得報價",
+  confirmed: "已確認",
 };

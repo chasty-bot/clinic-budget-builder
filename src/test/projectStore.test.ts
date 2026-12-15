@@ -1,6 +1,11 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import {
-  createProjectBundle, duplicateProjectBundle, INDEX_KEY, isItemFieldComplete, LocalStorageProjectRepository, projectKey,
+  createProjectBundle,
+  duplicateProjectBundle,
+  INDEX_KEY,
+  isItemFieldComplete,
+  LocalStorageProjectRepository,
+  projectKey,
 } from "@/lib/projectStore";
 import type { BudgetItem } from "@/types/budget";
 
@@ -11,16 +16,51 @@ describe("project store", () => {
 
   it("new projects start with 3 months reserve and 10% contingency on indicator A", () => {
     const s = createProjectBundle(base).settings;
-    expect([s.reserveMonths, s.contingencyType, s.contingencyValue, s.contingencyBase]).toEqual([3, "percent", 10, "indicator_a_one_time"]);
+    expect([s.reserveMonths, s.contingencyType, s.contingencyValue, s.contingencyBase]).toEqual([
+      3,
+      "percent",
+      10,
+      "indicator_a_one_time",
+    ]);
   });
 
   it("duplicating remaps ids and custom category refs, but never copies system categories", () => {
     const b = createProjectBundle(base);
     b.customCategories = [
-      { id: "c1", clinicProjectId: b.project.id, moduleGroup: "M3_space", code: "X", name: "x", defaultFundingNature: "one_time", sortOrder: 1, isSystem: false },
-      { id: "sys-leak", clinicProjectId: null, moduleGroup: "M3_space", code: "S", name: "s", defaultFundingNature: "one_time", sortOrder: 1, isSystem: true },
+      {
+        id: "c1",
+        clinicProjectId: b.project.id,
+        moduleGroup: "M3_space",
+        code: "X",
+        name: "x",
+        defaultFundingNature: "one_time",
+        sortOrder: 1,
+        isSystem: false,
+      },
+      {
+        id: "sys-leak",
+        clinicProjectId: null,
+        moduleGroup: "M3_space",
+        code: "S",
+        name: "s",
+        defaultFundingNature: "one_time",
+        sortOrder: 1,
+        isSystem: true,
+      },
     ];
-    const item = (id: string, cat: string): BudgetItem => ({ id, clinicProjectId: b.project.id, expenseCategoryId: cat, moduleGroup: "M3_space", itemName: "a", fundingNature: "one_time", quoteStatus: "estimated", quantity: 1, unit: "式", unitPrice: 5, sortOrder: 10 });
+    const item = (id: string, cat: string): BudgetItem => ({
+      id,
+      clinicProjectId: b.project.id,
+      expenseCategoryId: cat,
+      moduleGroup: "M3_space",
+      itemName: "a",
+      fundingNature: "one_time",
+      quoteStatus: "estimated",
+      quantity: 1,
+      unit: "式",
+      unitPrice: 5,
+      sortOrder: 10,
+    });
     b.items = [item("i1", "c1"), item("i2", "sys-M3_DEPOSIT")];
     b.settings.reserveMonths = 6;
     const d = duplicateProjectBundle(b);
@@ -29,7 +69,9 @@ describe("project store", () => {
     expect(d.customCategories[0]?.id).not.toBe("c1");
     expect(d.items[0]?.expenseCategoryId).toBe(d.customCategories[0]?.id);
     expect(d.items[1]?.expenseCategoryId).toBe("sys-M3_DEPOSIT");
-    expect(d.items.every((i) => i.clinicProjectId === d.project.id && i.id !== "i1" && i.id !== "i2")).toBe(true);
+    expect(
+      d.items.every((i) => i.clinicProjectId === d.project.id && i.id !== "i1" && i.id !== "i2"),
+    ).toBe(true);
     expect(d.settings.reserveMonths).toBe(6);
   });
 
@@ -54,7 +96,19 @@ describe("project store", () => {
 
   it("a free (0-price) item is field-complete; a null price is not", () => {
     const ids = new Set(["c"]);
-    const it0: BudgetItem = { id: "1", clinicProjectId: "p", expenseCategoryId: "c", moduleGroup: "M4_equipment", itemName: "贈品", fundingNature: "one_time", quoteStatus: "estimated", quantity: 1, unit: "台", unitPrice: 0, sortOrder: 1 };
+    const it0: BudgetItem = {
+      id: "1",
+      clinicProjectId: "p",
+      expenseCategoryId: "c",
+      moduleGroup: "M4_equipment",
+      itemName: "贈品",
+      fundingNature: "one_time",
+      quoteStatus: "estimated",
+      quantity: 1,
+      unit: "台",
+      unitPrice: 0,
+      sortOrder: 1,
+    };
     expect(isItemFieldComplete(it0, ids)).toBe(true);
     expect(isItemFieldComplete({ ...it0, unitPrice: null }, ids)).toBe(false);
     expect(isItemFieldComplete({ ...it0, quantity: 0 }, ids)).toBe(false);

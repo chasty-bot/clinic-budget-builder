@@ -51,7 +51,11 @@ export const SYSTEM_CATEGORIES: readonly ExpenseCategory[] = SEED.map(
   }),
 );
 
-export const EXPENSE_MODULES: ReadonlyArray<{ group: KnownModuleGroup; label: string; short: string }> = [
+export const EXPENSE_MODULES: ReadonlyArray<{
+  group: KnownModuleGroup;
+  label: string;
+  short: string;
+}> = [
   { group: "M3_space", label: "場地與裝潢", short: "M3" },
   { group: "M4_equipment", label: "醫療設備與家具", short: "M4" },
   { group: "M5_admin", label: "行政及資訊", short: "M5" },
