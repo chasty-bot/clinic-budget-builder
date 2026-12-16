@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { calculateProjectBudget } from "@/engine/budgetCalculator";
+import { calculateProjectBudget, sumDecimals } from "@/engine/budgetCalculator";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
 import {
@@ -35,6 +35,8 @@ export interface Workspace {
   bundle: ProjectBundle;
   categories: ExpenseCategory[];
   budget: BudgetSummaryResult;
+  /** S: pre-opening funding before contingency (B = S + contingency). */
+  preOpeningSubtotal: number;
   update: (fn: (b: ProjectBundle) => ProjectBundle) => void;
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -185,6 +187,22 @@ export function useProjectWorkspaceState(projectId: string) {
     [settings, items, fundingSources, categories],
   );
 
+  // S is not part of the engine result; it is the engine's own sum of the engine's own totals.
+  const preOpeningSubtotal = useMemo(
+    () =>
+      budget
+        ? sumDecimals([
+            budget.oneTimeStartupCost,
+            budget.depositTotal,
+            budget.prepaidTotal,
+            budget.initialInventoryTotal,
+            budget.otherPreOpeningTotal,
+            budget.otherUnclassifiedFunds,
+          ])
+        : 0,
+    [budget],
+  );
+
   const saveStatus: SaveStatus = saveState.kind;
   const saveError =
     saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
@@ -194,6 +212,7 @@ export function useProjectWorkspaceState(projectId: string) {
           bundle,
           categories,
           budget,
+          preOpeningSubtotal,
           update,
           saveStatus,
           saveError,

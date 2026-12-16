@@ -25,7 +25,7 @@ import {
 import { BasicInfoPanel } from "@/components/workspace/BasicInfoPanel";
 import { ExpenseModulePanel } from "@/components/workspace/ExpenseModulePanel";
 import { WorkingCapitalPanel } from "@/components/workspace/WorkingCapitalPanel";
-import { OverviewPlaceholder } from "@/components/workspace/OverviewPlaceholder";
+import { OverviewDashboard } from "@/components/workspace/OverviewPlaceholder";
 import type { KnownModuleGroup } from "@/types/budget";
 
 const TABS = [
@@ -281,7 +281,7 @@ function WorkspacePage() {
             <ExpenseModulePanel key={tab} moduleGroup={tab as KnownModuleGroup} />
           )}
           {tab === "working_capital" && <WorkingCapitalPanel />}
-          {tab === "overview" && <OverviewPlaceholder />}
+          {tab === "overview" && <OverviewDashboard />}
         </main>
       </div>
     </WorkspaceContext.Provider>
