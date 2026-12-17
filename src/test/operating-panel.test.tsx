@@ -155,7 +155,7 @@ describe("operating data input (V1.1 Phase 2)", () => {
     });
     expect(screen.getByTestId("variable-active-mode").textContent).toContain("方式 B");
     expect(field(/^方式 A/).disabled).toBe(true);
-    expect(field(/^方式 A/).value).toBe("90000");
+    expect(field(/^方式 A/).value).toBe("90,000");
     expect(field(/^方式 B/).disabled).toBe(false);
     expect(field(/^方式 B/).value).toBe("");
     expect(screen.getByText(/可暫時留白，之後再補/)).toBeTruthy();
@@ -250,7 +250,7 @@ describe("operating data input (V1.1 Phase 2)", () => {
     // Reload the first project from storage.
     view.unmount();
     render(<Harness id={id} />);
-    expect(field("每月預估看診人次").value).toBe("1200");
+    expect(field("每月預估看診人次").value).toBe("1,200");
     expect((screen.getByLabelText("成本名稱") as HTMLInputElement).value).toBe("租金");
     expect(plan().fixedCosts[0]!.id).toBe(fixedId);
     expect(field(/^方式 B/).value).toBe("75");
