@@ -1,3 +1,8 @@
+import {
+  createEmptyOperatingPlan,
+  duplicateOperatingPlan,
+  normalizeOperatingPlan,
+} from "@/lib/operatingPlan";
 import { isValidQuantity, isValidUnitPrice } from "@/lib/validation";
 import type {
   BudgetItem,
@@ -7,6 +12,7 @@ import type {
   FundingSource,
   ProjectStatus,
 } from "@/types/budget";
+import type { OperatingPlan } from "@/types/operatingPlan";
 
 export const SCHEMA_VERSION = 1 as const;
 export const KEY_PREFIX = "clinic_builder:v1:";
@@ -22,6 +28,8 @@ export interface ProjectBundle {
   customCategories: ExpenseCategory[];
   items: BudgetItem[];
   fundingSources: FundingSource[];
+  /** Operating plan inputs (V1.1). Bundles stored before V1.1 get a blank plan when read. */
+  operatingPlan: OperatingPlan;
   /** Persisted version (optimistic lock). Missing on legacy data = version 0. */
   version?: number;
 }
@@ -128,6 +136,7 @@ export class LocalStorageProjectRepository implements ProjectRepository {
         customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
         items: Array.isArray(parsed.items) ? parsed.items : [],
         fundingSources: Array.isArray(parsed.fundingSources) ? parsed.fundingSources : [],
+        operatingPlan: normalizeOperatingPlan(parsed.operatingPlan),
       };
     } catch {
       this.backupCorrupt(projectKey(projectId), raw);
@@ -366,6 +375,7 @@ export function createProjectBundle(
     customCategories: [],
     items: [],
     fundingSources: [],
+    operatingPlan: createEmptyOperatingPlan(),
   };
 }
 
@@ -406,6 +416,7 @@ export function duplicateProjectBundle(
       id: crypto.randomUUID(),
       clinicProjectId: id,
     })),
+    operatingPlan: duplicateOperatingPlan(src.operatingPlan),
   };
 }
 

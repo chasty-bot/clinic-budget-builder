@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { calculateProjectBudget, sumDecimals } from "@/engine/budgetCalculator";
+import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
 import {
@@ -85,7 +86,11 @@ export function useProjectWorkspaceState(projectId: string) {
             v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null,
           );
           if (decision.use === "draft") {
-            const recovered = decision.draft.bundle;
+            // A draft written before V1.1 has no operating plan yet.
+            const recovered = {
+              ...decision.draft.bundle,
+              operatingPlan: normalizeOperatingPlan(decision.draft.bundle.operatingPlan),
+            };
             current.current = recovered;
             setState({ kind: "ready", bundle: recovered });
             queue.setBaseVersion(projectId, decision.draft.baseVersion);
