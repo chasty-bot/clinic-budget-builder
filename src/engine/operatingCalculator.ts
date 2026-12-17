@@ -270,16 +270,14 @@ export function calculateOperatingSummary(params: {
   const wc = params.workingCapital;
   const conservative = scenarios.find((s) => s.key === "conservative")?.balance;
   let conservativeRunway: ConservativeRunway;
-  if (!conservative || conservative.status !== "ok") {
+  if (!isAmount(wc.monthlyWorkingCapital) || !isAmount(wc.reserveMonths)) {
+    conservativeRunway = { status: "working_capital_not_set" };
+  } else if (!conservative || conservative.status !== "ok") {
     conservativeRunway = {
       status: "unavailable",
       reason: conservative?.status === "unavailable" ? conservative.reason : "revenue_incomplete",
     };
-  } else if (
-    !isAmount(wc.monthlyWorkingCapital) ||
-    !isAmount(wc.reserveMonths) ||
-    !isAmount(wc.workingCapitalTotal)
-  ) {
+  } else if (!isAmount(wc.workingCapitalTotal)) {
     conservativeRunway = { status: "working_capital_not_set" };
   } else if (conservative.value >= 0) {
     conservativeRunway = { status: "no_loss" };

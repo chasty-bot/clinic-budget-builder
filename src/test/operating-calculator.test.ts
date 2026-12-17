@@ -409,6 +409,18 @@ describe("operating calculator: conservative loss runway", () => {
     const profit = calc(basePlan((p) => (p.fixedCosts = fixed(100000))));
     expect(profit.conservativeRunway).toEqual({ status: "no_loss" });
   });
+
+  it("OC26. blank raw working capital wins over incomplete conservative scenario costs", () => {
+    const incompletePlan = basePlan((p) => (p.variableCosts.variableCostPerVisit = null));
+    for (const wc of [
+      { monthlyWorkingCapital: null, reserveMonths: 3, workingCapitalTotal: 0 },
+      { monthlyWorkingCapital: 100000, reserveMonths: null, workingCapitalTotal: 0 },
+    ]) {
+      const r = calc(incompletePlan, wc);
+      expect(reason(r.scenarios[0]!.balance)).toBe("variable_cost_incomplete");
+      expect(r.conservativeRunway).toEqual({ status: "working_capital_not_set" });
+    }
+  });
 });
 
 describe("operating calculator: workspace integration", () => {
