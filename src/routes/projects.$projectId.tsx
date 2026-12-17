@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Cpu,
   LayoutDashboard,
+  LineChart,
   Loader2,
   PackageOpen,
   Stethoscope,
@@ -25,6 +26,7 @@ import {
 import { BasicInfoPanel } from "@/components/workspace/BasicInfoPanel";
 import { ExpenseModulePanel } from "@/components/workspace/ExpenseModulePanel";
 import { WorkingCapitalPanel } from "@/components/workspace/WorkingCapitalPanel";
+import { OperatingPlanPanel } from "@/components/workspace/OperatingPlanPanel";
 import { OverviewDashboard } from "@/components/workspace/OverviewPlaceholder";
 import type { KnownModuleGroup } from "@/types/budget";
 
@@ -36,6 +38,7 @@ const TABS = [
   { id: "M6_pre_opening", label: "初期營運準備", tag: "M6", icon: PackageOpen },
   { id: "working_capital", label: "週轉金與預備金", tag: "M7", icon: Wallet },
   { id: "overview", label: "總覽", tag: "1C", icon: LayoutDashboard },
+  { id: "operating", label: "營運資料", tag: "V1.1", icon: LineChart },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -282,6 +285,7 @@ function WorkspacePage() {
           )}
           {tab === "working_capital" && <WorkingCapitalPanel />}
           {tab === "overview" && <OverviewDashboard />}
+          {tab === "operating" && <OperatingPlanPanel key={project.id} />}
         </main>
       </div>
     </WorkspaceContext.Provider>

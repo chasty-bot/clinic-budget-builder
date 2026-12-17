@@ -69,3 +69,41 @@ export function duplicateOperatingPlan(src: unknown): OperatingPlan {
     fixedCosts: plan.fixedCosts.map((it) => ({ ...it, id: crypto.randomUUID() })),
   };
 }
+
+export type OperatingPlanStatus = "empty" | "incomplete" | "complete";
+
+const filledAmount = (v: number | null): v is number => v !== null && Number.isFinite(v) && v >= 0;
+
+/**
+ * Field-filled check only (no amounts are computed, nothing is analysed).
+ * - empty: no revenue value, no fixed cost item and neither variable cost value is filled.
+ * - complete: the three revenue fields are filled, there is at least one fixed cost item and
+ *   every item has a name and an amount, and the variable cost of the active mode is filled.
+ * - incomplete: anything in between. A blank value is never read as 0.
+ */
+export function getOperatingPlanCompleteness(plan: OperatingPlan): {
+  status: OperatingPlanStatus;
+  missing: string[];
+} {
+  const { revenue: r, fixedCosts, variableCosts: v } = plan;
+  const anything =
+    r.baselineVisitCount !== null ||
+    r.monthlyNhiRevenue !== null ||
+    r.monthlySelfPayRevenue !== null ||
+    fixedCosts.length > 0 ||
+    v.monthlyVariableCost !== null ||
+    v.variableCostPerVisit !== null;
+  const missing: string[] = [];
+  if (!filledAmount(r.baselineVisitCount) || !Number.isInteger(r.baselineVisitCount))
+    missing.push("每月預估看診人次");
+  if (!filledAmount(r.monthlyNhiRevenue)) missing.push("每月健保收入");
+  if (!filledAmount(r.monthlySelfPayRevenue)) missing.push("每月自費收入");
+  if (fixedCosts.length === 0) missing.push("固定營運成本項目");
+  else if (fixedCosts.some((f) => f.name.trim() === "" || !filledAmount(f.monthlyAmount)))
+    missing.push("固定營運成本的名稱或每月金額");
+  if (v.variableCostMode === "total") {
+    if (!filledAmount(v.monthlyVariableCost)) missing.push("每月變動成本總額");
+  } else if (!filledAmount(v.variableCostPerVisit)) missing.push("每人次平均變動成本");
+  if (!anything) return { status: "empty", missing };
+  return { status: missing.length === 0 ? "complete" : "incomplete", missing };
+}
