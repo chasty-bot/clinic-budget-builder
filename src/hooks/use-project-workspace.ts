@@ -8,6 +8,10 @@ import {
   useState,
 } from "react";
 import { calculateProjectBudget, sumDecimals } from "@/engine/budgetCalculator";
+import {
+  calculateOperatingSummary,
+  type OperatingSummaryResult,
+} from "@/engine/operatingCalculator";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
@@ -38,6 +42,8 @@ export interface Workspace {
   budget: BudgetSummaryResult;
   /** S: pre-opening funding before contingency (B = S + contingency). */
   preOpeningSubtotal: number;
+  /** V1.1 operating results (revenue, costs, break-even, scenarios, loss runway). */
+  operating: OperatingSummaryResult;
   update: (fn: (b: ProjectBundle) => ProjectBundle) => void;
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -208,16 +214,38 @@ export function useProjectWorkspaceState(projectId: string) {
     [budget],
   );
 
+  // Operating results depend only on the operating plan and the working capital inputs, and the
+  // budget above does not depend on the operating plan, so neither recomputes the other.
+  const operatingPlan = bundle?.operatingPlan;
+  const monthlyWorkingCapital = settings?.monthlyWorkingCapital;
+  const reserveMonths = settings?.reserveMonths;
+  const workingCapitalTotal = budget?.workingCapitalTotal;
+  const operating = useMemo(
+    () =>
+      operatingPlan && workingCapitalTotal !== undefined
+        ? calculateOperatingSummary({
+            operatingPlan,
+            workingCapital: {
+              monthlyWorkingCapital: monthlyWorkingCapital ?? null,
+              reserveMonths: reserveMonths ?? null,
+              workingCapitalTotal,
+            },
+          })
+        : null,
+    [operatingPlan, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
+  );
+
   const saveStatus: SaveStatus = saveState.kind;
   const saveError =
     saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
-    bundle && budget
+    bundle && budget && operating
       ? {
           bundle,
           categories,
           budget,
           preOpeningSubtotal,
+          operating,
           update,
           saveStatus,
           saveError,
