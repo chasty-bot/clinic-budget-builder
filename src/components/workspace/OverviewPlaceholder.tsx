@@ -1,5 +1,7 @@
+import { Link } from "@tanstack/react-router";
 import { ArrowDown, CheckCircle2, CircleAlert, Info, LayoutDashboard } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   ChartContainer,
@@ -7,6 +9,12 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import {
+  BREAK_EVEN_VISITS_NOTE,
+  SCENARIO_NOTE,
+  type Computed,
+  type UnavailableReason,
+} from "@/engine/operatingCalculator";
 import { useWorkspace } from "@/hooks/use-project-workspace";
 import { formatNumber, formatPercent, formatTWD } from "@/lib/format";
 import { EXPENSE_MODULES } from "@/lib/systemCategories";
@@ -62,6 +70,420 @@ function Row({ label, value, strong = false }: { label: string; value: number; s
       <span className="min-w-0 truncate">{label}</span>
       <span className="tabular-nums">{formatTWD(value)}</span>
     </div>
+  );
+}
+
+type ValueKind = "currency" | "number" | "percent";
+
+const UNAVAILABLE_MESSAGES: Record<UnavailableReason, string> = {
+  revenue_incomplete: "營收資料尚未填寫完整",
+  fixed_cost_incomplete: "固定成本資料不完整",
+  variable_cost_incomplete: "變動成本尚未估算",
+  visits_missing: "請先填寫大於 0 的預估看診人次",
+  zero_revenue: "每月總營收為 0，無法計算",
+  variable_cost_rate_too_high: "變動成本率達 100% 以上，無法計算",
+  non_positive_contribution: "平均每人次貢獻未大於 0，無法計算",
+  result_out_of_range: "數值超出可計算範圍",
+};
+
+const RUNWAY_NOTE =
+  "虧損支撐月數為簡化估算，未納入實際現金流、應收帳款、額外支出及其他資金變動，不代表實際可營運期間。";
+
+function isFiniteNumber(value: number | null): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function formatValue(value: number, kind: ValueKind): string {
+  if (kind === "percent") return formatPercent(value);
+  return kind === "number" ? formatNumber(value) : formatTWD(value);
+}
+
+function ComputedText({
+  value,
+  kind = "currency",
+  balance = false,
+  testId,
+}: {
+  value: Computed;
+  kind?: ValueKind;
+  balance?: boolean;
+  testId?: string | undefined;
+}) {
+  const balanceStatus =
+    balance && value.status === "ok"
+      ? value.value > 0
+        ? "positive"
+        : value.value < 0
+          ? "negative"
+          : "zero"
+      : undefined;
+  return (
+    <span
+      className={cn(
+        "tabular-nums",
+        balanceStatus === "positive" && "text-success",
+        balanceStatus === "negative" && "text-destructive",
+      )}
+      data-testid={testId}
+      data-status={value.status}
+      data-balance={balanceStatus}
+    >
+      {value.status === "ok" ? formatValue(value.value, kind) : UNAVAILABLE_MESSAGES[value.reason]}
+    </span>
+  );
+}
+
+function ComputedRow({
+  label,
+  value,
+  kind = "currency",
+  balance = false,
+  strong = false,
+  testId,
+}: {
+  label: string;
+  value: Computed;
+  kind?: ValueKind;
+  balance?: boolean;
+  strong?: boolean;
+  testId?: string | undefined;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-2 text-sm",
+        strong && "border-t font-semibold",
+      )}
+    >
+      <span className="min-w-0">{label}</span>
+      <ComputedText value={value} kind={kind} balance={balance} testId={testId} />
+    </div>
+  );
+}
+
+function RawRow({
+  label,
+  value,
+  kind = "currency",
+  testId,
+}: {
+  label: string;
+  value: number | null;
+  kind?: ValueKind;
+  testId?: string | undefined;
+}) {
+  const filled = isFiniteNumber(value);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-2 text-sm">
+      <span className="min-w-0">{label}</span>
+      <span className="tabular-nums" data-testid={testId} data-status={filled ? "ok" : "missing"}>
+        {filled ? formatValue(value, kind) : "尚未填寫"}
+      </span>
+    </div>
+  );
+}
+
+function TextRow({
+  label,
+  value,
+  strong = false,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-2 text-sm",
+        strong && "border-t font-semibold",
+      )}
+    >
+      <span className="min-w-0">{label}</span>
+      <span className="text-right tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+/** Operating presentation only: every calculated value is read from workspace.operating. */
+function OperatingAnalysis() {
+  const { operating, bundle, budget } = useWorkspace();
+  const plan = bundle.operatingPlan;
+  const { revenue, fixedCosts, variableCosts } = plan;
+  const isEmpty =
+    revenue.baselineVisitCount === null &&
+    revenue.monthlyNhiRevenue === null &&
+    revenue.monthlySelfPayRevenue === null &&
+    fixedCosts.length === 0 &&
+    variableCosts.monthlyVariableCost === null &&
+    variableCosts.variableCostPerVisit === null;
+  const missingFixedAmounts = fixedCosts.filter((item) => item.monthlyAmount === null).length;
+  const baselineVisits = revenue.baselineVisitCount;
+  const breakEvenVisits = operating.breakEvenVisitCount;
+  const visitGap =
+    breakEvenVisits.status === "ok" && isFiniteNumber(baselineVisits)
+      ? baselineVisits - breakEvenVisits.value
+      : null;
+  const runway = operating.conservativeRunway;
+  const hasWorkingCapitalInputs =
+    isFiniteNumber(bundle.settings.monthlyWorkingCapital) &&
+    isFiniteNumber(bundle.settings.reserveMonths);
+  const availableWorkingCapital =
+    runway.status === "ok"
+      ? formatTWD(runway.workingCapitalTotal)
+      : hasWorkingCapitalInputs
+        ? formatTWD(budget.workingCapitalTotal)
+        : "尚未設定週轉金";
+  const runwayLoss =
+    runway.status === "ok"
+      ? formatTWD(runway.monthlyLoss)
+      : runway.status === "no_loss"
+        ? "目前情境未產生虧損"
+        : runway.status === "working_capital_not_set"
+          ? "尚未設定週轉金"
+          : UNAVAILABLE_MESSAGES[runway.reason];
+  const runwayMonths =
+    runway.status === "ok"
+      ? `${formatNumber(runway.months)} 個月`
+      : runway.status === "no_loss"
+        ? "目前情境未產生虧損"
+        : runway.status === "working_capital_not_set"
+          ? "尚未設定週轉金"
+          : UNAVAILABLE_MESSAGES[runway.reason];
+
+  return (
+    <section
+      aria-label="營運財務分析"
+      className="space-y-4 border-t pt-6"
+      data-testid="operating-analysis"
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold">營運財務分析</h2>
+          <p className="text-sm text-muted-foreground">依每月營運資料推估，不影響開辦預算指標。</p>
+        </div>
+        <Button asChild variant="outline" size="sm">
+          <Link
+            to="/projects/$projectId"
+            params={{ projectId: bundle.project.id }}
+            search={{ tab: "operating" }}
+          >
+            前往營運資料
+          </Link>
+        </Button>
+      </div>
+
+      {isEmpty ? (
+        <Card
+          className="flex flex-col items-center gap-2 border-dashed p-8 text-center"
+          data-testid="operating-empty"
+        >
+          <h3 className="font-semibold">尚未設定營運資料</h3>
+          <p className="max-w-md text-sm text-muted-foreground">
+            請前往「營運資料」填寫收入、固定成本與變動成本；留白不會被視為 0 元。
+          </p>
+        </Card>
+      ) : (
+        <>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <Card className="p-6" data-testid="monthly-operating">
+              <h3 className="font-semibold">每月營運概況</h3>
+              <div className="mt-3">
+                <RawRow
+                  label="每月健保收入"
+                  value={revenue.monthlyNhiRevenue}
+                  testId="operating-nhi-revenue"
+                />
+                <RawRow
+                  label="每月自費收入"
+                  value={revenue.monthlySelfPayRevenue}
+                  testId="operating-self-pay-revenue"
+                />
+                <ComputedRow
+                  label="每月總營收"
+                  value={operating.monthlyRevenue}
+                  strong
+                  testId="monthly-revenue"
+                />
+                <ComputedRow
+                  label="固定成本"
+                  value={operating.fixedCostTotal}
+                  testId="monthly-fixed-cost"
+                />
+                <ComputedRow
+                  label="變動成本"
+                  value={operating.monthlyVariableCost}
+                  testId="monthly-variable-cost"
+                />
+                <ComputedRow
+                  label="營運結餘"
+                  value={operating.operatingBalance}
+                  balance
+                  strong
+                  testId="operating-balance"
+                />
+                <ComputedRow
+                  label="營運結餘率"
+                  value={operating.operatingMarginPercent}
+                  kind="percent"
+                  testId="operating-margin"
+                />
+              </div>
+              <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+                {fixedCosts.length === 0 && <p data-testid="fixed-cost-empty">尚未設定固定成本</p>}
+                {missingFixedAmounts > 0 && (
+                  <p data-testid="fixed-cost-missing">
+                    有 {formatNumber(missingFixedAmounts)} 筆固定成本尚未填寫金額。
+                  </p>
+                )}
+              </div>
+            </Card>
+
+            <Card className="p-6" data-testid="break-even-analysis">
+              <h3 className="font-semibold">損益兩平分析</h3>
+              <div className="mt-3">
+                <ComputedRow
+                  label="損益兩平營收"
+                  value={operating.breakEvenRevenue}
+                  testId="break-even-revenue"
+                />
+                <ComputedRow
+                  label="損益兩平看診人次"
+                  value={operating.breakEvenVisitCount}
+                  kind="number"
+                  testId="break-even-visits"
+                />
+                <RawRow
+                  label="每月預估看診人次"
+                  value={baselineVisits}
+                  kind="number"
+                  testId="baseline-visits"
+                />
+              </div>
+              <div
+                className="mt-3 rounded-lg bg-secondary p-4"
+                data-testid="visit-gap"
+                data-status={
+                  visitGap === null ? "unavailable" : visitGap >= 0 ? "achieved" : "not_reached"
+                }
+              >
+                <p className="text-sm font-medium">預估人次－損益兩平人次</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums">
+                  {visitGap === null ? "資料不足" : `${formatNumber(visitGap)} 人次`}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {visitGap === null
+                    ? "待收入、成本及看診人次資料完整後計算。"
+                    : visitGap >= 0
+                      ? "已達損益兩平人次。"
+                      : "尚未達損益兩平人次。"}
+                </p>
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">{BREAK_EVEN_VISITS_NOTE}</p>
+            </Card>
+          </div>
+
+          <Card className="p-6" data-testid="scenario-analysis">
+            <h3 className="font-semibold">三情境分析</h3>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[680px] border-collapse text-sm">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th scope="col" className="py-2 pr-4 font-medium">
+                      情境
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      看診人次
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      營收
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      固定成本
+                    </th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
+                      變動成本
+                    </th>
+                    <th scope="col" className="py-2 pl-4 text-right font-medium">
+                      營運結餘
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {operating.scenarios.map((scenario) => (
+                    <tr
+                      key={scenario.key}
+                      className="border-b last:border-0"
+                      data-testid={`scenario-${scenario.key}`}
+                    >
+                      <th scope="row" className="py-3 pr-4 text-left font-medium">
+                        {scenario.key === "conservative"
+                          ? "保守"
+                          : scenario.key === "base"
+                            ? "一般"
+                            : "樂觀"}
+                      </th>
+                      <td className="px-4 py-3 text-right">
+                        <ComputedText
+                          value={scenario.visitCount}
+                          kind="number"
+                          testId={`scenario-${scenario.key}-visits`}
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ComputedText
+                          value={scenario.revenue}
+                          testId={`scenario-${scenario.key}-revenue`}
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ComputedText
+                          value={scenario.fixedCost}
+                          testId={`scenario-${scenario.key}-fixed`}
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ComputedText
+                          value={scenario.variableCost}
+                          testId={`scenario-${scenario.key}-variable`}
+                        />
+                      </td>
+                      <td className="py-3 pl-4 text-right">
+                        <ComputedText
+                          value={scenario.balance}
+                          balance
+                          testId={`scenario-${scenario.key}-balance`}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-4 text-xs text-muted-foreground">{SCENARIO_NOTE}</p>
+          </Card>
+
+          <Card className="p-6" data-testid="conservative-runway" data-status={runway.status}>
+            <h3 className="font-semibold">週轉金支撐能力</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {runway.status === "ok"
+                ? "依保守情境的每月虧損估算。"
+                : runway.status === "no_loss"
+                  ? "目前情境未產生虧損。"
+                  : runway.status === "working_capital_not_set"
+                    ? "尚未設定週轉金。"
+                    : "保守情境資料不足，暫無法估算。"}
+            </p>
+            <div className="mt-3">
+              <TextRow label="可用營運週轉金" value={availableWorkingCapital} />
+              <TextRow label="保守情境每月虧損" value={runwayLoss} />
+              <TextRow label="虧損支撐月數" value={runwayMonths} strong />
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">{RUNWAY_NOTE}</p>
+          </Card>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -324,6 +746,8 @@ export function OverviewDashboard() {
           )}
         </Card>
       </div>
+
+      <OperatingAnalysis />
     </div>
   );
 }
