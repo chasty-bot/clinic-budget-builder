@@ -258,8 +258,10 @@ export function calculateProjectBudget(params: {
     contingencyBase === "indicator_a_one_time" ? oneTimeStartupCost : preOpeningSubtotal;
 
   const contingencyValue = sanitizeNonNegative(
-    settings.contingencyValue,
-    "contingencyValue",
+    settings.contingencyType === "percent"
+      ? settings.contingencyPercentValue
+      : settings.contingencyFixedValue,
+    settings.contingencyType === "percent" ? "contingencyPercentValue" : "contingencyFixedValue",
     validationIssues,
     undefined,
     settings.contingencyType === "percent" ? 100 : undefined,

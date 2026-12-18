@@ -68,6 +68,26 @@ export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   archived: "已封存",
 };
 
+/** Migrate the legacy shared contingency value only into the mode that owned it. */
+export function normalizeContingencySettings(settings: ClinicSettings): ClinicSettings {
+  const legacyValue = settings.contingencyValue ?? null;
+  return {
+    ...settings,
+    contingencyPercentValue:
+      settings.contingencyPercentValue === undefined
+        ? settings.contingencyType === "percent"
+          ? legacyValue
+          : null
+        : settings.contingencyPercentValue,
+    contingencyFixedValue:
+      settings.contingencyFixedValue === undefined
+        ? settings.contingencyType === "fixed"
+          ? legacyValue
+          : null
+        : settings.contingencyFixedValue,
+  };
+}
+
 function isQuotaError(e: unknown): boolean {
   return (
     e instanceof DOMException &&
@@ -133,6 +153,7 @@ export class LocalStorageProjectRepository implements ProjectRepository {
         throw new Error("bad");
       return {
         ...parsed,
+        settings: normalizeContingencySettings(parsed.settings),
         customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
         items: Array.isArray(parsed.items) ? parsed.items : [],
         fundingSources: Array.isArray(parsed.fundingSources) ? parsed.fundingSources : [],
@@ -367,6 +388,8 @@ export function createProjectBundle(
       monthlyWorkingCapital: null,
       reserveMonths: 3,
       contingencyType: "percent",
+      contingencyPercentValue: 10,
+      contingencyFixedValue: null,
       contingencyValue: 10,
       contingencyBase: "indicator_a_one_time",
       otherUnclassifiedFunds: null,

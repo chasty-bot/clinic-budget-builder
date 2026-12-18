@@ -21,6 +21,7 @@ import {
   duplicateProjectBundle,
   getProjectRepository,
   KEY_PREFIX,
+  normalizeContingencySettings,
   persistedVersionOf,
   type ProjectBundle,
 } from "@/lib/projectStore";
@@ -92,9 +93,10 @@ export function useProjectWorkspaceState(projectId: string) {
             v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null,
           );
           if (decision.use === "draft") {
-            // A draft written before V1.1 has no operating plan yet.
+            // Drafts written before later fields existed are normalized without changing versions.
             const recovered = {
               ...decision.draft.bundle,
+              settings: normalizeContingencySettings(decision.draft.bundle.settings),
               operatingPlan: normalizeOperatingPlan(decision.draft.bundle.operatingPlan),
             };
             current.current = recovered;

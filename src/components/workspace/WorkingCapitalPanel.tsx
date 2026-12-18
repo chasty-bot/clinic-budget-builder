@@ -113,8 +113,18 @@ export function WorkingCapitalPanel() {
             <NumberInput
               id="ct-value"
               suffix={s.contingencyType === "percent" ? "%" : "NT$"}
-              value={s.contingencyValue}
-              onValueChange={(v) => setS({ contingencyValue: v })}
+              value={
+                s.contingencyType === "percent"
+                  ? s.contingencyPercentValue
+                  : s.contingencyFixedValue
+              }
+              onValueChange={(v) =>
+                setS(
+                  s.contingencyType === "percent"
+                    ? { contingencyPercentValue: v }
+                    : { contingencyFixedValue: v },
+                )
+              }
             />
           </div>
           <ReadOnlyAmount label="計算基礎金額（指標 A）" value={budget.contingencyBaseAmount} />

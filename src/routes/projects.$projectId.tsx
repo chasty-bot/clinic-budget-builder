@@ -30,14 +30,14 @@ import { OperatingPlanPanel } from "@/components/workspace/OperatingPlanPanel";
 import { OverviewDashboard } from "@/components/workspace/OverviewPlaceholder";
 import type { KnownModuleGroup } from "@/types/budget";
 
-const TABS = [
+export const TABS = [
+  { id: "overview", label: "總覽", tag: "1C", icon: LayoutDashboard },
   { id: "basic", label: "基本資料", tag: "M2", icon: ClipboardList },
   { id: "M3_space", label: "場地與裝潢", tag: "M3", icon: Building2 },
   { id: "M4_equipment", label: "醫療設備與家具", tag: "M4", icon: Stethoscope },
   { id: "M5_admin", label: "行政及資訊", tag: "M5", icon: Cpu },
   { id: "M6_pre_opening", label: "初期營運準備", tag: "M6", icon: PackageOpen },
   { id: "working_capital", label: "週轉金與預備金", tag: "M7", icon: Wallet },
-  { id: "overview", label: "總覽", tag: "1C", icon: LayoutDashboard },
   { id: "operating", label: "營運資料", tag: "V1.1", icon: LineChart },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];

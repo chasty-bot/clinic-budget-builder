@@ -23,6 +23,8 @@ const settings = (o: Partial<ClinicSettings> = {}): ClinicSettings => ({
   monthlyWorkingCapital: null,
   reserveMonths: 3,
   contingencyType: "percent",
+  contingencyPercentValue: 10,
+  contingencyFixedValue: null,
   contingencyValue: 10,
   contingencyBase: "indicator_a_one_time",
   otherUnclassifiedFunds: null,
@@ -98,8 +100,11 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
 
   it("TC03 fixed vs percent contingency and both percent bases", () => {
     expect(
-      calc(mixed(), { ...mixedSettings, contingencyType: "fixed", contingencyValue: 25000 })
-        .preOpeningCapitalRequired,
+      calc(mixed(), {
+        ...mixedSettings,
+        contingencyType: "fixed",
+        contingencyFixedValue: 25000,
+      }).preOpeningCapitalRequired,
     ).toBe(165000);
     const onS = calc(mixed(), { ...mixedSettings, contingencyBase: "indicator_b_pre_opening" });
     expect(onS.contingencyBaseAmount).toBe(140000);
@@ -193,9 +198,41 @@ describe("Phase 1A reconstructed (TC01–TC08)", () => {
   it("TC08 decimal multiplication, half-up rounding, percent precision and extremes", () => {
     expect(calc([item(1.5, 333.33)]).oneTimeStartupCost).toBe(500); // 499.995 → 500.00
     expect(calc([item(3, 33.335)]).oneTimeStartupCost).toBe(100.01); // 100.005 → 100.01
-    expect(calc([item(1, 1000)], { contingencyValue: 12.555 }).contingencyAmount).toBe(125.55);
+    expect(calc([item(1, 1000)], { contingencyPercentValue: 12.555 }).contingencyAmount).toBe(
+      125.55,
+    );
     const huge = calc([item(1, 1e15, { id: "huge" })]);
     expect(huge.oneTimeStartupCost).toBe(0);
     expect(huge.validationIssues.some((i) => i.itemId === "huge")).toBe(true);
+  });
+
+  it("only the active contingency field is calculated and sanitized", () => {
+    const percent = calc([item(1, 1000)], {
+      contingencyType: "percent",
+      contingencyPercentValue: 10,
+      contingencyFixedValue: 900000,
+      contingencyValue: 999,
+    });
+    expect([percent.contingencyValue, percent.contingencyAmount]).toEqual([10, 100]);
+    expect(percent.validationIssues.some((i) => i.field === "contingencyFixedValue")).toBe(false);
+
+    const fixed = calc([item(1, 1000)], {
+      contingencyType: "fixed",
+      contingencyPercentValue: 99,
+      contingencyFixedValue: 300000,
+      contingencyValue: 999,
+    });
+    expect([fixed.contingencyValue, fixed.contingencyAmount]).toEqual([300000, 300000]);
+    expect(fixed.validationIssues.some((i) => i.field === "contingencyPercentValue")).toBe(false);
+
+    const inactiveNegative = calc([item(1, 1000)], {
+      contingencyType: "percent",
+      contingencyPercentValue: 10,
+      contingencyFixedValue: -1,
+    });
+    expect(inactiveNegative.contingencyAmount).toBe(100);
+    expect(inactiveNegative.validationIssues.some((i) => i.field === "contingencyFixedValue")).toBe(
+      false,
+    );
   });
 });

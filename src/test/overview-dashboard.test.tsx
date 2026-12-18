@@ -58,6 +58,8 @@ function seed(
         opts.monthlyWorkingCapital === undefined ? 1000 : opts.monthlyWorkingCapital,
       reserveMonths: opts.reserveMonths === undefined ? 3 : opts.reserveMonths,
       contingencyType: "percent",
+      contingencyPercentValue: 10,
+      contingencyFixedValue: null,
       contingencyValue: 10,
       contingencyBase: opts.base ?? "indicator_a_one_time",
     };

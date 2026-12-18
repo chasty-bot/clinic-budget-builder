@@ -42,6 +42,9 @@ export interface ClinicSettings {
   monthlyWorkingCapital: number | null;
   reserveMonths: number | null;
   contingencyType: ContingencyType;
+  contingencyPercentValue: number | null;
+  contingencyFixedValue: number | null;
+  /** Legacy shared value, retained only for reading pre-split settings. */
   contingencyValue: number | null;
   contingencyBase: ContingencyBase;
   otherUnclassifiedFunds: number | null;
