@@ -52,6 +52,7 @@ import {
   getProjectRepository,
   persistedVersionOf,
   PROJECT_STATUS_LABELS,
+  ProjectDuplicationError,
   type CommitResult,
   type NewProjectInput,
   type ProjectBundle,
@@ -196,7 +197,16 @@ function ProjectsPage() {
     const b = getProjectRepository().getProject(p.id);
     if (!b) return;
     // The copy is a new project under its own UUID lock, starting at base version 0.
-    const copy = duplicateProjectBundle(b);
+    // All id mapping and checks finish in memory; a failed copy never reaches commitProject.
+    let copy: ProjectBundle;
+    try {
+      copy = duplicateProjectBundle(b);
+    } catch (e) {
+      toast.error(
+        e instanceof ProjectDuplicationError ? e.message : "複製失敗，沒有建立複本。請稍後重試。",
+      );
+      return;
+    }
     void commitProject({ ...copy, version: 0 }, 0).then((r) => report(r, "已複製專案"));
   };
 

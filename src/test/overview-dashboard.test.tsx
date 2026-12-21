@@ -119,6 +119,8 @@ const completePlan = (): OperatingPlan => ({
     monthlyVariableCost: null,
     variableCostPerVisit: 80,
   },
+  staffingPlans: [],
+  adoptedStaffingPlanId: null,
 });
 
 describe("overview dashboard", () => {

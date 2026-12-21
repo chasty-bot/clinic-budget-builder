@@ -1,6 +1,18 @@
-import type { FixedCostItem, OperatingPlan, VariableCostMode } from "@/types/operatingPlan";
+import type {
+  FixedCostItem,
+  OperatingPlan,
+  StaffingPlan,
+  StaffingRole,
+  VariableCostMode,
+} from "@/types/operatingPlan";
 
 export const DEFAULT_VARIABLE_COST_MODE: VariableCostMode = "total";
+export const MAX_STAFFING_PLANS = 3;
+/**
+ * Reserved id: stands for a stored adoptedStaffingPlanId that is not a usable string. No
+ * staffing plan may ever use it as its id, so it can never match a plan.
+ */
+export const INVALID_ADOPTED_STAFFING_PLAN_ID = "__invalid_adopted_staffing_plan_id__";
 
 /** A fresh, independent blank plan on every call. */
 export function createEmptyOperatingPlan(): OperatingPlan {
@@ -12,6 +24,26 @@ export function createEmptyOperatingPlan(): OperatingPlan {
       monthlyVariableCost: null,
       variableCostPerVisit: null,
     },
+    staffingPlans: [],
+    adoptedStaffingPlanId: null,
+  };
+}
+
+/** A UUID can never equal INVALID_ADOPTED_STAFFING_PLAN_ID, so generated ids are always usable. */
+const freshId = (): string => crypto.randomUUID();
+
+/** A new role starts blank: no made-up headcount or wage. */
+export function createStaffingRole(): StaffingRole {
+  return { id: freshId(), name: "", headcount: null, monthlyWagePerPerson: null };
+}
+
+export function createStaffingPlan(name: string): StaffingPlan {
+  return {
+    id: freshId(),
+    name,
+    roles: [],
+    replacedFixedCostIds: [],
+    hasReplacementReferenceError: false,
   };
 }
 
@@ -58,15 +90,124 @@ export function normalizeOperatingPlan(raw: unknown): OperatingPlan {
       variableCostPerVisit: num(variableCosts["variableCostPerVisit"]),
     };
   }
+  const staffingPlans = raw["staffingPlans"];
+  if (Array.isArray(staffingPlans)) {
+    plan.staffingPlans = staffingPlans.filter(isObject).map(normalizeStaffingPlan);
+  }
+  const adopted = raw["adoptedStaffingPlanId"];
+  if (adopted === undefined || adopted === null) plan.adoptedStaffingPlanId = null;
+  // A damaged value is neither dropped to null nor pointed at some plan: it stays unmatched.
+  else
+    plan.adoptedStaffingPlanId =
+      typeof adopted === "string" && adopted.length > 0
+        ? adopted
+        : INVALID_ADOPTED_STAFFING_PLAN_ID;
   return plan;
 }
 
-/** Deep copy for a duplicated project: same values, fresh fixed-cost ids, no shared objects. */
-export function duplicateOperatingPlan(src: unknown): OperatingPlan {
-  const plan = normalizeOperatingPlan(src);
+/**
+ * Shape only. Blank or unreadable headcount and wage stay null (never 0, never parsed from a
+ * string); finite numbers are kept as they are, even when a rule will later reject them.
+ */
+function normalizeStaffingPlan(p: Loose, planIndex: number): StaffingPlan {
+  const id = p["id"];
+  const name = p["name"];
+  const roles = p["roles"];
+  const replaced = p["replacedFixedCostIds"];
+  let referenceError = p["hasReplacementReferenceError"] === true;
+  let replacedFixedCostIds: string[] = [];
+  if (Array.isArray(replaced)) {
+    replacedFixedCostIds = replaced.filter(
+      (x): x is string => typeof x === "string" && x.length > 0,
+    );
+    // Something unreadable was dropped: the original link can no longer be trusted.
+    if (replacedFixedCostIds.length !== replaced.length) referenceError = true;
+  } else if (replaced !== undefined) referenceError = true;
   return {
-    ...plan,
-    fixedCosts: plan.fixedCosts.map((it) => ({ ...it, id: crypto.randomUUID() })),
+    id:
+      typeof id === "string" && id.length > 0 && id !== INVALID_ADOPTED_STAFFING_PLAN_ID
+        ? id
+        : `staffing-plan-${planIndex}`,
+    name: typeof name === "string" ? name : "",
+    roles: Array.isArray(roles)
+      ? roles.filter(isObject).map((r, roleIndex): StaffingRole => {
+          const roleId = r["id"];
+          const roleName = r["name"];
+          return {
+            id:
+              typeof roleId === "string" && roleId.length > 0
+                ? roleId
+                : `staffing-role-${planIndex}-${roleIndex}`,
+            name: typeof roleName === "string" ? roleName : "",
+            headcount: num(r["headcount"]),
+            monthlyWagePerPerson: num(r["monthlyWagePerPerson"]),
+          };
+        })
+      : [],
+    replacedFixedCostIds,
+    hasReplacementReferenceError: referenceError,
+  };
+}
+
+export type DuplicateOperatingPlanResult =
+  | { ok: true; plan: OperatingPlan }
+  /** The adopted plan id matches no plan, or more than one: the copy must not be made. */
+  | { ok: false; reason: "adopted_plan_missing" | "adopted_plan_ambiguous" };
+
+/**
+ * Deep copy for a duplicated project, entirely in memory: same values, fresh ids for fixed
+ * costs, staffing plans and roles, and every link rewritten to the new ids. A replaced id that
+ * cannot be mapped to exactly one fixed cost is left out and the plan is flagged; an adopted id
+ * that cannot be mapped to exactly one plan fails the whole copy.
+ */
+export function duplicateOperatingPlan(src: unknown): DuplicateOperatingPlanResult {
+  const plan = normalizeOperatingPlan(src);
+  const adopted = plan.adoptedStaffingPlanId;
+  if (adopted !== null) {
+    const matches = plan.staffingPlans.filter((p) => p.id === adopted).length;
+    if (matches === 0) return { ok: false, reason: "adopted_plan_missing" };
+    if (matches > 1) return { ok: false, reason: "adopted_plan_ambiguous" };
+  }
+
+  const fixedCostIds = new Map<string, string[]>();
+  const fixedCosts = plan.fixedCosts.map((it) => {
+    const id = crypto.randomUUID();
+    fixedCostIds.set(it.id, [...(fixedCostIds.get(it.id) ?? []), id]);
+    return { ...it, id };
+  });
+
+  let adoptedStaffingPlanId: string | null = null;
+  const staffingPlans = plan.staffingPlans.map((p): StaffingPlan => {
+    const id = freshId();
+    if (p.id === adopted) adoptedStaffingPlanId = id;
+    let referenceError = p.hasReplacementReferenceError;
+    const replacedFixedCostIds: string[] = [];
+    for (const oldId of p.replacedFixedCostIds) {
+      const mapped = fixedCostIds.get(oldId);
+      const newId = mapped?.length === 1 ? mapped[0] : undefined;
+      if (newId === undefined) referenceError = true;
+      else replacedFixedCostIds.push(newId);
+    }
+    return {
+      id,
+      name: p.name,
+      roles: p.roles.map((r) => ({ ...r, id: freshId() })),
+      replacedFixedCostIds,
+      hasReplacementReferenceError: referenceError,
+    };
+  });
+  if (adopted !== null && adoptedStaffingPlanId === null)
+    return { ok: false, reason: "adopted_plan_missing" };
+
+  return {
+    ok: true,
+    plan: {
+      revenue: { ...plan.revenue },
+      fixedCosts,
+      variableCosts: { ...plan.variableCosts },
+      staffingPlans,
+      adoptedStaffingPlanId,
+    },
   };
 }
 

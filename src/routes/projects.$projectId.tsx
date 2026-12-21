@@ -27,6 +27,7 @@ import { BasicInfoPanel } from "@/components/workspace/BasicInfoPanel";
 import { ExpenseModulePanel } from "@/components/workspace/ExpenseModulePanel";
 import { WorkingCapitalPanel } from "@/components/workspace/WorkingCapitalPanel";
 import { OperatingPlanPanel } from "@/components/workspace/OperatingPlanPanel";
+import { StaffingPlansPanel } from "@/components/workspace/StaffingPlansPanel";
 import { OverviewDashboard } from "@/components/workspace/OverviewPlaceholder";
 import type { KnownModuleGroup } from "@/types/budget";
 
@@ -286,6 +287,7 @@ function WorkspacePage() {
           {tab === "working_capital" && <WorkingCapitalPanel />}
           {tab === "overview" && <OverviewDashboard />}
           {tab === "operating" && <OperatingPlanPanel key={project.id} />}
+          {tab === "operating" && <StaffingPlansPanel key={`staffing-${project.id}`} />}
         </main>
       </div>
     </WorkspaceContext.Provider>

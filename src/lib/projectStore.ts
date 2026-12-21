@@ -437,11 +437,29 @@ export function createProjectBundle(
   };
 }
 
-/** Deep copy with fresh UUIDs. System categories are referenced, never copied. */
+/** The copy was abandoned before anything was written; the message is safe to show. */
+export class ProjectDuplicationError extends Error {
+  constructor(readonly reason: "adopted_plan_missing" | "adopted_plan_ambiguous") {
+    super(
+      reason === "adopted_plan_ambiguous"
+        ? "無法複製專案：目前採用的人力方案對應到多筆方案，無法確定要採用哪一組。請先到「營運資料」修正或取消採用後再複製。原專案未變更，也沒有建立複本。"
+        : "無法複製專案：目前採用的人力方案已不存在。請先到「營運資料」修正或取消採用後再複製。原專案未變更，也沒有建立複本。",
+    );
+    this.name = "ProjectDuplicationError";
+  }
+}
+
+/**
+ * Deep copy with fresh UUIDs. System categories are referenced, never copied. Every id mapping
+ * and check runs in memory first: on a broken adopted staffing plan link this throws
+ * ProjectDuplicationError and no bundle exists to be written.
+ */
 export function duplicateProjectBundle(
   src: ProjectBundle,
   now = new Date().toISOString(),
 ): ProjectBundle {
+  const operating = duplicateOperatingPlan(src.operatingPlan);
+  if (!operating.ok) throw new ProjectDuplicationError(operating.reason);
   const id = crypto.randomUUID();
   const catMap = new Map<string, string>();
   const customCategories = src.customCategories
@@ -478,7 +496,7 @@ export function duplicateProjectBundle(
       id: crypto.randomUUID(),
       clinicProjectId: id,
     })),
-    operatingPlan: duplicateOperatingPlan(src.operatingPlan),
+    operatingPlan: operating.plan,
   };
 }
 

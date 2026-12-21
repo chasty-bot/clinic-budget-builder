@@ -30,6 +30,8 @@ const blank: OperatingPlan = {
     monthlyVariableCost: null,
     variableCostPerVisit: null,
   },
+  staffingPlans: [],
+  adoptedStaffingPlanId: null,
 };
 const filled = (): OperatingPlan => ({
   revenue: { baselineVisitCount: 1200, monthlyNhiRevenue: 600000, monthlySelfPayRevenue: 250000 },
@@ -42,6 +44,8 @@ const filled = (): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: 75,
   },
+  staffingPlans: [],
+  adoptedStaffingPlanId: null,
 });
 const stored = (id: string) =>
   JSON.parse(localStorage.getItem(projectKey(id)) ?? "null") as ProjectBundle | null;
@@ -131,6 +135,8 @@ describe("operating plan (V1.1 Phase 1)", () => {
         monthlyVariableCost: null,
         variableCostPerVisit: 30,
       },
+      staffingPlans: [],
+      adoptedStaffingPlanId: null,
     });
   });
 

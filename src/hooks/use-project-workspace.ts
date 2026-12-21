@@ -12,6 +12,7 @@ import {
   calculateOperatingSummary,
   type OperatingSummaryResult,
 } from "@/engine/operatingCalculator";
+import { calculateStaffingSummary, type StaffingSummary } from "@/engine/staffingCalculator";
 import { normalizeDisabledCategoryIds } from "@/lib/categoryRules";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
@@ -24,6 +25,7 @@ import {
   KEY_PREFIX,
   normalizeContingencySettings,
   persistedVersionOf,
+  ProjectDuplicationError,
   type ProjectBundle,
 } from "@/lib/projectStore";
 import {
@@ -46,6 +48,8 @@ export interface Workspace {
   preOpeningSubtotal: number;
   /** V1.1 operating results (revenue, costs, break-even, scenarios, loss runway). */
   operating: OperatingSummaryResult;
+  /** Staffing plan wages, status and replacement checks. Input checks only; no P&L here. */
+  staffing: StaffingSummary;
   update: (fn: (b: ProjectBundle) => ProjectBundle) => void;
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -175,7 +179,17 @@ export function useProjectWorkspaceState(projectId: string) {
   const saveAsCopy = useCallback(async () => {
     const cur = current.current;
     if (!cur) return null;
-    const copy = duplicateProjectBundle({ ...cur, version: 0 });
+    // A copy that cannot be made safely stops here: nothing is committed, and this project's
+    // pending edits and draft are left exactly as they are.
+    let copy: ProjectBundle;
+    try {
+      copy = duplicateProjectBundle({ ...cur, version: 0 });
+    } catch (e) {
+      const message =
+        e instanceof ProjectDuplicationError ? e.message : "另存複本失敗，沒有建立複本。";
+      setNotices((n) => [...n, message]);
+      return null;
+    }
     const r = await commitProject({ ...copy, version: 0 }, 0);
     if (r.status !== "success") {
       setNotices((n) => [...n, commitErrorMessage(r)]);
@@ -241,17 +255,27 @@ export function useProjectWorkspaceState(projectId: string) {
     [operatingPlan, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
   );
 
+  // Staffing results are derived on their own and never written back into the bundle.
+  const staffingPlans = operatingPlan?.staffingPlans;
+  const fixedCosts = operatingPlan?.fixedCosts;
+  const staffing = useMemo(
+    () =>
+      staffingPlans && fixedCosts ? calculateStaffingSummary({ staffingPlans, fixedCosts }) : null,
+    [staffingPlans, fixedCosts],
+  );
+
   const saveStatus: SaveStatus = saveState.kind;
   const saveError =
     saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
-    bundle && budget && operating
+    bundle && budget && operating && staffing
       ? {
           bundle,
           categories,
           budget,
           preOpeningSubtotal,
           operating,
+          staffing,
           update,
           saveStatus,
           saveError,

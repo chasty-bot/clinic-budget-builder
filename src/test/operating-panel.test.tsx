@@ -58,6 +58,8 @@ const completePlan = (): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: null,
   },
+  staffingPlans: [],
+  adoptedStaffingPlanId: null,
 });
 
 beforeEach(() => {
