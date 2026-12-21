@@ -346,13 +346,40 @@ export function getProjectRepository(): ProjectRepository {
 }
 
 export interface NewProjectInput {
-  projectName: string;
+  /** Legacy internal field; defaults to clinicName when not provided. */
+  projectName?: string;
   clinicName: string;
   specialtyName: string;
   projectCode?: string | null;
   cityDistrict?: string | null;
   consultantName?: string | null;
   notes?: string | null;
+}
+
+/** The only fields the edit form provides; everything else on the project is left untouched. */
+export interface ProjectEditInput {
+  clinicName: string;
+  specialtyName: string;
+  status: ProjectStatus;
+  cityDistrict: string | null;
+  notes: string | null;
+}
+
+/** Legacy projectName, projectCode and consultantName always keep their stored values. */
+export function applyProjectEdit(
+  project: ClinicProject,
+  edit: ProjectEditInput,
+  now = new Date().toISOString(),
+): ClinicProject {
+  return {
+    ...project,
+    clinicName: edit.clinicName,
+    specialtyName: edit.specialtyName,
+    status: edit.status,
+    cityDistrict: edit.cityDistrict,
+    notes: edit.notes,
+    updatedAt: now,
+  };
 }
 
 /** Defaults apply only here, at creation; existing projects keep the user's values. */
@@ -367,7 +394,7 @@ export function createProjectBundle(
       id,
       ownerId: LOCAL_OWNER,
       projectCode: input.projectCode ?? null,
-      projectName: input.projectName,
+      projectName: input.projectName ?? input.clinicName,
       clinicName: input.clinicName,
       specialtyName: input.specialtyName,
       cityDistrict: input.cityDistrict ?? null,

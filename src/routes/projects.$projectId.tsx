@@ -148,8 +148,8 @@ function WorkspacePage() {
               <ArrowLeft className="h-3.5 w-3.5" />
               專案列表
             </Link>
-            <p className="mt-2 truncate font-semibold">{project.projectName}</p>
-            <p className="truncate text-xs text-muted-foreground">{project.clinicName}</p>
+            <p className="mt-2 truncate font-semibold">{project.clinicName}</p>
+            <p className="truncate text-xs text-muted-foreground">{project.specialtyName}</p>
           </div>
           <nav className="flex-1 space-y-0.5 p-2" aria-label="預算模組">
             {TABS.map((t) => (
@@ -193,7 +193,7 @@ function WorkspacePage() {
               <h1 className="truncate text-lg font-semibold">
                 {TABS.find((t) => t.id === tab)?.label}
                 <span className="ml-2 text-sm font-normal text-muted-foreground lg:hidden">
-                  {project.projectName}
+                  {project.clinicName}
                 </span>
               </h1>
             </div>

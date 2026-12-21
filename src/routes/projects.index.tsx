@@ -47,12 +47,15 @@ import {
   commitProject,
   createProjectBundle,
   deleteProjectLocked,
+  applyProjectEdit,
   duplicateProjectBundle,
   getProjectRepository,
   persistedVersionOf,
   PROJECT_STATUS_LABELS,
   type CommitResult,
+  type NewProjectInput,
   type ProjectBundle,
+  type ProjectEditInput,
 } from "@/lib/projectStore";
 import { getAutosaveQueue } from "@/lib/autosave";
 import { deleteDraft } from "@/lib/projectDraftStore";
@@ -86,15 +89,20 @@ const STATUS_VARIANT: Record<ProjectStatus, string> = {
   archived: "bg-muted text-muted-foreground",
 };
 
-function toInput(v: ProjectFormValues) {
-  const opt = (s: string) => (s.trim() ? s.trim() : null);
+const opt = (s: string) => (s.trim() ? s.trim() : null);
+
+/** New projects only take clinic name and specialty; projectName defaults to clinicName. */
+function toNewInput(v: ProjectFormValues): NewProjectInput {
+  return { clinicName: v.clinicName.trim(), specialtyName: v.specialtyName.trim() };
+}
+
+/** Editing only carries the fields the form shows; legacy fields are never sent. */
+function toEditInput(v: ProjectFormValues): ProjectEditInput {
   return {
-    projectName: v.projectName.trim(),
     clinicName: v.clinicName.trim(),
     specialtyName: v.specialtyName.trim(),
-    projectCode: opt(v.projectCode),
+    status: v.status,
     cityDistrict: opt(v.cityDistrict),
-    consultantName: opt(v.consultantName),
     notes: opt(v.notes),
   };
 }
@@ -154,7 +162,7 @@ function ProjectsPage() {
       .filter(
         (p) =>
           !term ||
-          [p.projectName, p.clinicName, p.projectCode ?? ""].some((s) =>
+          [p.clinicName, p.specialtyName, p.projectName, p.projectCode ?? ""].some((s) =>
             s.toLowerCase().includes(term),
           ),
       )
@@ -165,21 +173,13 @@ function ProjectsPage() {
     if (editing) {
       void commitEdit(
         editing.id,
-        (b) => ({
-          ...b,
-          project: {
-            ...b.project,
-            ...toInput(v),
-            status: v.status,
-            updatedAt: new Date().toISOString(),
-          },
-        }),
+        (b) => ({ ...b, project: applyProjectEdit(b.project, toEditInput(v)) }),
         "專案資訊已更新",
       );
       setFormOpen(false);
       return;
     }
-    const b = createProjectBundle(toInput(v));
+    const b = createProjectBundle(toNewInput(v));
     void commitProject(b, 0).then((r) => {
       if (report(r, null)) {
         setFormOpen(false);
@@ -252,7 +252,7 @@ function ProjectsPage() {
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="bg-card pl-9"
-              placeholder="搜尋專案名稱、診所名稱或案號"
+              placeholder="搜尋診所名稱、科別或案號"
               aria-label="搜尋專案"
               value={q}
               onChange={(e) =>
@@ -321,16 +321,21 @@ function ProjectsPage() {
                     className="min-w-0"
                   >
                     <h2 className="truncate font-semibold group-hover:text-primary">
-                      {p.projectName}
-                    </h2>
-                    <p className="truncate text-sm text-muted-foreground">
                       {p.clinicName}
-                      {p.specialtyName ? `・${p.specialtyName}` : ""}
-                    </p>
+                    </h2>
+                    <p className="truncate text-sm text-muted-foreground">{p.specialtyName}</p>
+                    {p.projectName !== p.clinicName && (
+                      <p
+                        className="truncate text-xs text-muted-foreground"
+                        data-testid="legacy-project-name"
+                      >
+                        {p.projectName}
+                      </p>
+                    )}
                   </Link>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label={`${p.projectName} 操作`}>
+                      <Button variant="ghost" size="icon" aria-label={`${p.clinicName} 操作`}>
                         <MoreHorizontal className="h-4 w-4" />
                       </Button>
                     </DropdownMenuTrigger>
@@ -400,7 +405,7 @@ function ProjectsPage() {
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>永久刪除「{deleting?.projectName}」？</AlertDialogTitle>
+            <AlertDialogTitle>永久刪除「{deleting?.clinicName}」？</AlertDialogTitle>
             <AlertDialogDescription>
               專案的所有設定、明細與資金來源將從此瀏覽器移除，無法復原。若只是暫不使用，建議改用封存。
             </AlertDialogDescription>

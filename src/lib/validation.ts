@@ -16,7 +16,6 @@ export function nonNegativeInteger(v: number | null, label: string): string | nu
 }
 
 export interface ProjectFormRequired {
-  projectName: string;
   clinicName: string;
   specialtyName: string;
 }
@@ -25,10 +24,8 @@ export function validateProjectForm(
   v: ProjectFormRequired,
 ): Partial<Record<keyof ProjectFormRequired, string>> {
   const errors: Partial<Record<keyof ProjectFormRequired, string>> = {};
-  const p = requiredText(v.projectName, "專案名稱");
   const c = requiredText(v.clinicName, "診所名稱");
   const s = requiredText(v.specialtyName, "科別");
-  if (p) errors.projectName = p;
   if (c) errors.clinicName = c;
   if (s) errors.specialtyName = s;
   return errors;

@@ -23,24 +23,19 @@ import { PROJECT_STATUS_LABELS } from "@/lib/projectStore";
 import { validateProjectForm } from "@/lib/validation";
 import type { ClinicProject, ProjectStatus } from "@/types/budget";
 
+/** cityDistrict, notes and status are only shown and used when editing an existing project. */
 export interface ProjectFormValues {
-  projectName: string;
   clinicName: string;
   specialtyName: string;
-  projectCode: string;
   cityDistrict: string;
-  consultantName: string;
   notes: string;
   status: ProjectStatus;
 }
 
 const empty: ProjectFormValues = {
-  projectName: "",
   clinicName: "",
   specialtyName: "",
-  projectCode: "",
   cityDistrict: "",
-  consultantName: "",
   notes: "",
   status: "planning",
 };
@@ -64,12 +59,9 @@ export function ProjectFormDialog({
     setV(
       initial
         ? {
-            projectName: initial.projectName,
             clinicName: initial.clinicName,
             specialtyName: initial.specialtyName,
-            projectCode: initial.projectCode ?? "",
             cityDistrict: initial.cityDistrict ?? "",
-            consultantName: initial.consultantName ?? "",
             notes: initial.notes ?? "",
             status: initial.status,
           }
@@ -99,24 +91,11 @@ export function ProjectFormDialog({
             if (valid)
               onSubmit({
                 ...v,
-                projectName: v.projectName.trim(),
                 clinicName: v.clinicName.trim(),
                 specialtyName: v.specialtyName.trim(),
               });
           }}
         >
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="pf-name">專案名稱 *</Label>
-            <Input
-              id="pf-name"
-              value={v.projectName}
-              onChange={(e) => set("projectName", e.target.value)}
-              aria-invalid={touched && !!errors.projectName}
-            />
-            {touched && errors.projectName && (
-              <p className="text-xs text-destructive">{errors.projectName}</p>
-            )}
-          </div>
           <div className="space-y-1.5">
             <Label htmlFor="pf-clinic">診所名稱 *</Label>
             <Input
@@ -140,35 +119,11 @@ export function ProjectFormDialog({
               <p className="text-xs text-destructive">{errors.specialtyName}</p>
             )}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pf-code">案號</Label>
-            <Input
-              id="pf-code"
-              value={v.projectCode}
-              onChange={(e) => set("projectCode", e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pf-city">縣市區域</Label>
-            <Input
-              id="pf-city"
-              value={v.cityDistrict}
-              onChange={(e) => set("cityDistrict", e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pf-consult">顧問</Label>
-            <Input
-              id="pf-consult"
-              value={v.consultantName}
-              onChange={(e) => set("consultantName", e.target.value)}
-            />
-          </div>
           {initial && (
             <div className="space-y-1.5">
-              <Label>狀態</Label>
+              <Label htmlFor="pf-status">狀態</Label>
               <Select value={v.status} onValueChange={(s) => set("status", s as ProjectStatus)}>
-                <SelectTrigger>
+                <SelectTrigger id="pf-status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -181,19 +136,29 @@ export function ProjectFormDialog({
               </Select>
             </div>
           )}
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="pf-notes">備註</Label>
-            <Textarea
-              id="pf-notes"
-              rows={2}
-              value={v.notes}
-              onChange={(e) => set("notes", e.target.value)}
-            />
-          </div>
+          {initial && (
+            <div className="space-y-1.5">
+              <Label htmlFor="pf-city">縣市區域</Label>
+              <Input
+                id="pf-city"
+                value={v.cityDistrict}
+                onChange={(e) => set("cityDistrict", e.target.value)}
+              />
+            </div>
+          )}
+          {initial && (
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="pf-notes">備註</Label>
+              <Textarea
+                id="pf-notes"
+                rows={2}
+                value={v.notes}
+                onChange={(e) => set("notes", e.target.value)}
+              />
+            </div>
+          )}
           {touched && !valid && (
-            <p className="text-sm text-destructive sm:col-span-2">
-              請填寫專案名稱、診所名稱與科別。
-            </p>
+            <p className="text-sm text-destructive sm:col-span-2">請填寫診所名稱與科別。</p>
           )}
           <DialogFooter className="sm:col-span-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
