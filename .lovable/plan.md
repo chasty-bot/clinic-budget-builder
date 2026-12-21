@@ -1,8 +1,8 @@
 # Clinic Builder V1.1 完整執行計畫（僅規劃，未 Build）
 
 ## 1. 基準
-- 本次修訂基準：`git rev-parse HEAD` = `318d06a0d557516af525c89bb7ebfef04ba606e4`，`git status --short` 為空。
-- `318d06a`、`549c40b`、`91244aa`、`d7591fd` 皆為計畫文件 commit；產品程式碼仍等同 `f57a71f`。
+- 本次修訂基準：`git rev-parse HEAD` = `9f4acf08967a9c7e164807c7e3b8f837d5858537`，`git status --short` 為空。
+- `9f4acf0`、`318d06a`、`549c40b`、`91244aa`、`d7591fd` 皆為計畫文件 commit；產品程式碼仍等同 `f57a71f`。
 - 本輪未執行測試、型別檢查、lint、build；只改本檔。
 - 已裁決事項（不再待批准）：
   - A. 既有測試檔只因 `ProjectBundle`／`OperatingPlan` 新增欄位而需補齊 fixtures／literals 時可補必要欄位；不得改動原測試意圖與既有斷言。
@@ -79,6 +79,7 @@ StaffingRole    id, name, headcount: number | null, monthlyWagePerPerson: number
 ```
 - 不新增其他欄位；狀態與金額即時計算，不持久化。`schemaVersion` 維持 1，讀取時正規化、不回寫。
 - 新職務預設 `headcount: null`、`monthlyWagePerPerson: null`，不自創預設值。
+- `INVALID_ADOPTED_STAFFING_PLAN_ID` 是系統保留 ID，不是有效方案 ID：任何新建或編輯 `StaffingPlan` 都不得使用；`duplicateProjectBundle` 產生新方案 ID 時也不得產生此字串。不新增資料欄位。
 
 ### 3.1 正規化（只保證形狀，不判斷業務對錯）
 三種情況分開處理：
@@ -96,7 +97,8 @@ StaffingRole    id, name, headcount: number | null, monthlyWagePerPerson: number
 |---|---|---|
 | `staffingPlans` | 缺欄位、非陣列 | `[]` |
 | `staffingPlans` | 陣列 | 非物件元素丟棄（無可辨識資料，同既有 fixedCosts 作法）；超過 3 筆不截斷，UI 禁止再新增 |
-| 方案 `id` | 非空字串 | 原樣；重複不改寫，交由採用狀態與複製判定 |
+| 方案 `id` | 非空字串且不等於 `INVALID_ADOPTED_STAFFING_PLAN_ID` | 原樣；重複不改寫，交由採用狀態與複製判定 |
+| 方案 `id` | 等於 `INVALID_ADOPTED_STAFFING_PLAN_ID` | 依無效方案 ID 規則改為 `staffing-plan-${index}`；不得讓 `adoptedStaffingPlanId` 對應到保留字串 |
 | 方案 `id` | 其餘 | `staffing-plan-${index}`（固定可重現，同既有 `fixed-cost-${index}`） |
 | 方案 `name` | 字串 | 原樣（空白字串保留，驗證判 incomplete） |
 | 方案 `name` | 其餘 | `""` |
@@ -120,13 +122,16 @@ StaffingRole    id, name, headcount: number | null, monthlyWagePerPerson: number
 | `adoptedStaffingPlanId` | 非空字串 | 原樣保留，不論是否對應得到方案 |
 | `adoptedStaffingPlanId` | 空字串、數字、物件等 | 固定常數 `INVALID_ADOPTED_STAFFING_PLAN_ID`（不可能等於任何產生的方案 id）→ 採用狀態 `missing`；不設 null、不指向其他方案 |
 
-- 採用 ID 是否對應到「唯一」方案不在正規化判斷，由採用狀態即時計算（第 4 節）；正規化不因方案異常改動採用 ID。
+- 採用 ID 是否對應到「唯一」方案不在正規化判斷，由採用狀態即時計算（第 4 節）；正規化不因方案異常改動採用 ID。`adoptedStaffingPlanId` 若為 `INVALID_ADOPTED_STAFFING_PLAN_ID`，因方案 ID 不得使用此保留字串，採用狀態必為 `missing`，不得誤判為有效採用。
 - 讀取與草稿復原兩個呼叫點行為相同。
 
 ### 3.2 複製
 全部在記憶體內完成對照與驗證，之後才呼叫 `commitProject`。
+- 必須重新產生：Project ID、StaffingPlan ID、StaffingRole ID、fixedCost ID、自訂分類 ID、budget item ID、funding source ID。
+- 系統預設分類 ID（`sys-*`）是全域共用識別，保留原值，不重新產生；保留 `sys-*` 不屬於殘留舊專案所屬 ID。
+- 替代固定成本關聯依第 3 點 remap，`adoptedStaffingPlanId` 依第 4 點 remap；複製後不得殘留任何舊專案所屬 ID。
 1. fixedCost 逐筆產新 id，建 `舊 → 新`。
-2. 方案、職務逐筆產新 id，建方案 `舊 → 新`。
+2. 方案、職務逐筆產新 id，建方案 `舊 → 新`；新方案 ID 不得為 `INVALID_ADOPTED_STAFFING_PLAN_ID`。
 3. 替代 ID：能唯一對應者換成新 id；對應不到或不唯一者不寫入複本，該方案 `hasReplacementReferenceError = true`。來源旗標已為 true 時複本維持 true。只有來源旗標為 false 且全數對應成功，複本才是 false。
 4. 採用 ID：
    - 來源為 `null` → 複本 `null`。
@@ -178,7 +183,7 @@ StaffingRole    id, name, headcount: number | null, monthlyWagePerPerson: number
 none       未採用（ID 為 null）        Dashboard 用原始結果
 ok         恰好一筆方案且可計算         Dashboard 用衍生結果
 invalid    恰好一筆方案，但不完整或替代異常  不顯示營運數字，顯示原因與「取消採用」
-missing    ID 找不到任何方案（含損毀的採用 ID）  同 invalid
+missing    ID 找不到任何方案（含損毀的採用 ID 與系統保留 ID）  同 invalid
 ambiguous  ID 對應到多筆方案            同 invalid；不擇一採用
 ```
 - 只有「採用」「取消採用」與複製對照會寫 `adoptedStaffingPlanId`。
@@ -316,6 +321,7 @@ Phase 3 → 4 關卡：`headcount` 的 null 與 0 在純函式、正規化、畫
 | N11 | `adoptedStaffingPlanId` 為數字或空字串 | 固定常數，狀態 missing；不是 null |
 | N12 | 採用 ID 對應兩筆同 id 方案 | 狀態 ambiguous，無營運數字 |
 | N13 | 正規化同一輸入兩次 | 結果深度相等；不回寫儲存 |
+| N14 | 方案 ID 或損毀的採用 ID 為 `INVALID_ADOPTED_STAFFING_PLAN_ID` | 新建／編輯不得接受保留字串為方案 ID；正規化依無效方案 ID 規則處理；採用狀態為 missing，不得誤判為有效採用 |
 | R01 | 替代陣列為空、旗標 false | 合法；調整後 = 原固定成本 + 薪酬 |
 | R02–R07 | 替代 ID 不存在／重複／跨專案／金額 null／負值／溢扣 | 各自列錯，不可計算與採用 |
 | R08 | 固定 600,000、取代 200,000、薪酬 250,000 | 調整後 650,000 |
@@ -333,7 +339,7 @@ Phase 3 → 4 關卡：`headcount` 的 null 與 0 在純函式、正規化、畫
 | A03 | 補齊方案 | 恢復採用結果 |
 | A04 | 重新載入與草稿復原 | 採用 ID 不變 |
 | A05 | 已採用方案出現替代異常 | 同 A01；解除異常後恢復 |
-| D01 | 正常複製已採用方案 | 採用 ID 指向新方案；所有 ID 全新；序列化後不含任何舊 ID |
+| D01 | 正常複製已採用方案 | Project、方案、職務、fixedCost、自訂分類、budget item、funding source ID 均重新產生，且序列化後不含舊專案所屬 ID；`sys-*` 必須保留原值；替代 ID 與採用 ID 正確 remap；新方案 ID 不得為保留字串 |
 | D02 | 來源採用 ID 找不到方案 | 丟錯；localStorage 無新專案鍵、index 筆數不變、無草稿 |
 | D03 | 來源方案 ID 重複且被採用 | 同 D02 |
 | D04 | `saveAsCopy` 遇 D02 | 回傳 null；原專案待存修改與草稿仍在 |
@@ -369,10 +375,9 @@ Phase 3 → 4 關卡：`headcount` 的 null 與 0 在純函式、正規化、畫
 不修改：`src/types/budget.ts`、`src/engine/budgetCalculator.ts`、`src/engine/operatingCalculator.ts`、`src/components/NumberInput.tsx`、`src/lib/autosave.ts`、`src/lib/projectDraftStore.ts`、Web Locks 與 `commitProject`／`deleteProjectLocked` 邏輯、`AGENTS.md`（任何階段）、`src/components/workspace/BasicInfoPanel.tsx`、`src/lib/systemCategories.ts`、`package.json`、lockfile。目前沒有任何一個非改不可。
 
 待審查確認（本計畫的設計選擇，非既定規格）：
-1. 損毀的 `adoptedStaffingPlanId`（非 null 且非非空字串）以固定常數 `INVALID_ADOPTED_STAFFING_PLAN_ID` 表示，使其進入 `missing` 而不是退回未採用。
-2. 採用狀態新增 `ambiguous`（採用 ID 對應多筆方案）。
-3. `headcount` 為有限的負數或小數時原值保留並判 incomplete；非 number 一律為 null。
-4. 替代清單損毀（非陣列或含非字串）時設 `hasReplacementReferenceError = true`。
-5. 異常解除時的重新勾選從空白開始，不預帶保留項目。
-6. 拒絕刪除分類時 `update()` 是否略過排程，Build 前唯讀確認（第 5 節）。
-7. `OverviewPlaceholder.tsx` 全文於 Phase 4 Build 前唯讀確認。
+1. 採用狀態新增 `ambiguous`（採用 ID 對應多筆方案）。
+2. `headcount` 為有限的負數或小數時原值保留並判 incomplete；非 number 一律為 null。
+3. 替代清單損毀（非陣列或含非字串）時設 `hasReplacementReferenceError = true`。
+4. 異常解除時的重新勾選從空白開始，不預帶保留項目。
+5. 拒絕刪除分類時 `update()` 是否略過排程，Build 前唯讀確認（第 5 節）。
+6. `OverviewPlaceholder.tsx` 全文於 Phase 4 Build 前唯讀確認。
