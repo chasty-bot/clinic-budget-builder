@@ -12,6 +12,7 @@ import {
   calculateOperatingSummary,
   type OperatingSummaryResult,
 } from "@/engine/operatingCalculator";
+import { normalizeDisabledCategoryIds } from "@/lib/categoryRules";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
@@ -97,6 +98,9 @@ export function useProjectWorkspaceState(projectId: string) {
             const recovered = {
               ...decision.draft.bundle,
               settings: normalizeContingencySettings(decision.draft.bundle.settings),
+              disabledCategoryIds: normalizeDisabledCategoryIds(
+                decision.draft.bundle.disabledCategoryIds,
+              ),
               operatingPlan: normalizeOperatingPlan(decision.draft.bundle.operatingPlan),
             };
             current.current = recovered;

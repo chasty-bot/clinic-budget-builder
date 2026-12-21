@@ -1,3 +1,4 @@
+import { normalizeDisabledCategoryIds, remapDisabledCategoryIds } from "@/lib/categoryRules";
 import {
   createEmptyOperatingPlan,
   duplicateOperatingPlan,
@@ -26,6 +27,11 @@ export interface ProjectBundle {
   settings: ClinicSettings;
   /** Project-owned categories only (isSystem=false). System categories come from SYSTEM_CATEGORIES. */
   customCategories: ExpenseCategory[];
+  /**
+   * Categories (system or custom) switched off for this project only. Disabled categories stay
+   * in the calculation input; bundles stored before this field existed read as [].
+   */
+  disabledCategoryIds: string[];
   items: BudgetItem[];
   fundingSources: FundingSource[];
   /** Operating plan inputs (V1.1). Bundles stored before V1.1 get a blank plan when read. */
@@ -155,6 +161,7 @@ export class LocalStorageProjectRepository implements ProjectRepository {
         ...parsed,
         settings: normalizeContingencySettings(parsed.settings),
         customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
+        disabledCategoryIds: normalizeDisabledCategoryIds(parsed.disabledCategoryIds),
         items: Array.isArray(parsed.items) ? parsed.items : [],
         fundingSources: Array.isArray(parsed.fundingSources) ? parsed.fundingSources : [],
         operatingPlan: normalizeOperatingPlan(parsed.operatingPlan),
@@ -423,6 +430,7 @@ export function createProjectBundle(
       basicNotes: null,
     },
     customCategories: [],
+    disabledCategoryIds: [],
     items: [],
     fundingSources: [],
     operatingPlan: createEmptyOperatingPlan(),
@@ -455,6 +463,10 @@ export function duplicateProjectBundle(
     },
     settings: { ...src.settings, id: crypto.randomUUID(), clinicProjectId: id },
     customCategories,
+    disabledCategoryIds: remapDisabledCategoryIds(
+      normalizeDisabledCategoryIds(src.disabledCategoryIds),
+      catMap,
+    ),
     items: src.items.map((it) => ({
       ...it,
       id: crypto.randomUUID(),
