@@ -1,4 +1,4 @@
-/** CD01–CD13: V1.1 Phase 2 project-scoped category disabling and safe deletion. */
+/** CD01–CD14: V1.1 Phase 2 project-scoped category disabling and safe deletion. */
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -201,6 +201,33 @@ describe("category disabling data model", () => {
     expect(next.customCategories.map((c) => c.id)).toEqual(["cus-used"]);
     expect(next.disabledCategoryIds).toEqual([SYS.id]);
     expect(next.items).toBe(a.items);
+  });
+
+  it("CD14 a system id is never deleted even when damaged data lists it as a custom category", () => {
+    const b = createProjectBundle(base);
+    const damaged: ProjectBundle = {
+      ...b,
+      customCategories: [
+        customCat(b, SYS.id, "異常重複的系統分類"),
+        customCat(b, "cus-other", "其他自訂分類"),
+      ],
+      disabledCategoryIds: [SYS.id, "cus-other"],
+      items: [item(b, "i-other", "cus-other", 30000)],
+    };
+    expect(damaged.customCategories.some((c) => c.id === SYS.id)).toBe(true);
+    expect(damaged.items.some((i) => i.expenseCategoryId === SYS.id)).toBe(false);
+    const customCategories = damaged.customCategories;
+    const disabledCategoryIds = damaged.disabledCategoryIds;
+    const items = damaged.items;
+
+    const next = removeCustomCategory(damaged, SYS.id);
+    expect(next).toBe(damaged);
+    expect(next.customCategories).toBe(customCategories);
+    expect(next.disabledCategoryIds).toBe(disabledCategoryIds);
+    expect(next.items).toBe(items);
+    expect(next.customCategories).toEqual(customCategories);
+    expect(next.disabledCategoryIds).toEqual([SYS.id, "cus-other"]);
+    expect(next.items).toEqual(items);
   });
 
   it("CD09 duplicating remaps disabled custom ids, keeps system ids and drops unknown ids", () => {

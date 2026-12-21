@@ -74,6 +74,7 @@ export function renameCustomCategory(
  * unknown ids and whenever any item still references the category. Items are never changed.
  */
 export function removeCustomCategory(b: ProjectBundle, categoryId: string): ProjectBundle {
+  if (isSystemCategoryId(categoryId)) return b;
   if (!b.customCategories.some((c) => c.id === categoryId)) return b;
   if (isCategoryInUse(b, categoryId)) return b;
   return {
