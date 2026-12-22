@@ -95,7 +95,6 @@ export function NumberInput({
     <div className="relative">
       <Input
         {...rest}
-        inputMode="decimal"
         value={draft}
         aria-invalid={invalid || undefined}
         className={cn(

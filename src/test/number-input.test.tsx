@@ -122,6 +122,15 @@ describe("shared NumberInput thousands separators", () => {
     expect(el.placeholder).toBe("待補單價");
     expect(screen.getByText("NT$")).toBeTruthy();
   });
+
+  it("keeps a plain text input without forcing decimal or numeric input mode", () => {
+    render(<NumberInput aria-label="金額" value={120000} onValueChange={() => {}} />);
+    const el = input();
+    expect(el.type).toBe("text");
+    expect(el.getAttribute("inputmode")).toBeNull();
+    expect(el.getAttribute("inputmode")).not.toBe("decimal");
+    expect(el.getAttribute("inputmode")).not.toBe("numeric");
+  });
 });
 
 describe("NumberInput pasted formats and input methods", () => {
