@@ -91,12 +91,22 @@ const engine = (plan: OperatingPlan) =>
   calculateOperatingSummary({ operatingPlan: plan, workingCapital });
 
 let ws: Workspace | null = null;
+/** Test-only race hook: change the latest bundle immediately before an update callback runs. */
+let beforeUpdate: ((bundle: ProjectBundle) => ProjectBundle) | null = null;
 function Screen({ id }: { id: string }) {
   const { workspace } = useProjectWorkspaceState(id);
   ws = workspace;
   if (!workspace) return null;
+  const value =
+    workspace && beforeUpdate
+      ? {
+          ...workspace,
+          update: (fn: (bundle: ProjectBundle) => ProjectBundle) =>
+            workspace.update((latest) => fn(beforeUpdate!(latest))),
+        }
+      : workspace;
   return (
-    <WorkspaceContext.Provider value={workspace}>
+    <WorkspaceContext.Provider value={value}>
       <StaffingPlansPanel key={id} />
       <OverviewDashboard />
     </WorkspaceContext.Provider>
@@ -186,6 +196,7 @@ beforeEach(() => {
   localStorage.clear();
   resetDraftDbForTests();
   ws = null;
+  beforeUpdate = null;
 });
 
 describe("staffing plan adoption", () => {
@@ -272,6 +283,27 @@ describe("staffing plan adoption", () => {
     fireEvent.click(button);
     expect(op().adoptedStaffingPlanId).toBeNull();
     expect(within(cards()[1]!).getByRole("button", { name: "採用此方案" })).toBeEnabled();
+  });
+
+  it("AD14 the write guard re-checks finance on the latest bundle and refuses adoption when finance became unavailable", async () => {
+    beforeUpdate = (latest) => ({
+      ...latest,
+      operatingPlan: {
+        ...latest.operatingPlan,
+        revenue: { ...latest.operatingPlan.revenue, monthlyNhiRevenue: null },
+      },
+    });
+    await open(operating([planA(), planB()]));
+    const button = within(cards()[0]!).getByRole("button", { name: "採用此方案" });
+    expect(button).toBeEnabled();
+
+    // The button was usable when rendered; revenue becomes incomplete as its update starts.
+    fireEvent.click(button);
+    expect(op().adoptedStaffingPlanId).toBeNull();
+    expect(op().revenue.monthlyNhiRevenue).toBeNull();
+    expect(ws!.staffingAdoption).toEqual({ status: "none" });
+    expect(adoptionOf(0)).toBe("none");
+    expect(adoptionBox(0)).toHaveTextContent("營收資料尚未填寫完整");
   });
 
   it("AD05 the adoption is saved as the adopted id only and is applied again after a reload", async () => {

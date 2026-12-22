@@ -18,8 +18,10 @@ import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberInput } from "@/components/NumberInput";
 import { StaffingComparisonTable } from "@/components/workspace/StaffingComparisonTable";
+import { calculateStaffingComparison } from "@/engine/staffingComparison";
 import {
   calculateStaffingPlan,
+  calculateStaffingSummary,
   STAFFING_ISSUE_LABELS,
   validateReplacedFixedCostIds,
   type StaffingPlanResult,
@@ -323,7 +325,7 @@ function ReplacementSection({
 }
 
 export function StaffingPlansPanel() {
-  const { bundle, staffing, staffingComparison, staffingAdoption, update } = useWorkspace();
+  const { bundle, budget, staffing, staffingComparison, staffingAdoption, update } = useWorkspace();
   const { staffingPlans, fixedCosts, adoptedStaffingPlanId, staffingPayMode } =
     bundle.operatingPlan;
   const custom = staffingPayMode === "custom_staffing";
@@ -360,7 +362,8 @@ export function StaffingPlansPanel() {
     );
 
   // Adoption only ever writes adoptedStaffingPlanId, through the same update() and save flow.
-  // Checked again on the latest bundle: custom mode only, and only a plan that is still usable.
+  // Checked again on the latest bundle: custom mode only, and only a plan that is still usable
+  // and whose finance is still computable by the same comparison used on screen.
   const adoptPlan = (index: number, id: string) =>
     update((b) => {
       const op = b.operatingPlan;
@@ -369,6 +372,22 @@ export function StaffingPlansPanel() {
       if (op.adoptedStaffingPlanId === id) return b;
       if (op.staffingPlans.filter((p) => p.id === id).length !== 1) return b;
       if (!calculateStaffingPlan(plan, op.fixedCosts, op.staffingPayMode).isUsable) return b;
+      const latestStaffing = calculateStaffingSummary({
+        staffingPlans: op.staffingPlans,
+        fixedCosts: op.fixedCosts,
+        mode: op.staffingPayMode,
+      });
+      const latestComparison = calculateStaffingComparison({
+        operatingPlan: op,
+        staffing: latestStaffing,
+        workingCapital: {
+          monthlyWorkingCapital: b.settings.monthlyWorkingCapital,
+          reserveMonths: b.settings.reserveMonths,
+          workingCapitalTotal: budget.workingCapitalTotal,
+        },
+      });
+      const compared = latestComparison.plans[index];
+      if (compared?.planId !== id || compared.finance.status !== "ok") return b;
       return { ...b, operatingPlan: { ...op, adoptedStaffingPlanId: id } };
     });
   const cancelAdoption = () =>
