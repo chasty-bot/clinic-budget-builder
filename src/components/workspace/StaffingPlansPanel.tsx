@@ -588,32 +588,32 @@ export function StaffingPlansPanel() {
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <h3 className="text-sm font-semibold">此方案取代的既有固定成本</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {custom
-                      ? "勾選此方案薪酬要取代的固定成本項目（例如原本的人事費），至少選一筆；所有固定成本項目都可以選取，原固定成本資料不會被修改。"
-                      : "目前沿用既有固定成本，替代項目不影響方案是否完整；已選取的項目會保留。原固定成本資料不會被修改。"}
-                  </p>
-                  <ReplacementSection
-                    plan={plan}
-                    result={result}
-                    fixedCosts={fixedCosts}
-                    onChange={(next, clearReferenceError) =>
-                      patchPlan(index, plan.id, (p, fixed) => {
-                        const ids = next(p.replacedFixedCostIds, fixed);
-                        if (ids === null) return p;
-                        return {
-                          ...p,
-                          replacedFixedCostIds: ids,
-                          hasReplacementReferenceError: clearReferenceError
-                            ? false
-                            : p.hasReplacementReferenceError,
-                        };
-                      })
-                    }
-                  />
-                </div>
+                {custom && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-semibold">此方案取代的既有固定成本</h3>
+                    <p className="text-sm text-muted-foreground">
+                      勾選此方案薪酬要取代的固定成本項目（例如原本的人事費），至少選一筆；所有固定成本項目都可以選取，原固定成本資料不會被修改。
+                    </p>
+                    <ReplacementSection
+                      plan={plan}
+                      result={result}
+                      fixedCosts={fixedCosts}
+                      onChange={(next, clearReferenceError) =>
+                        patchPlan(index, plan.id, (p, fixed) => {
+                          const ids = next(p.replacedFixedCostIds, fixed);
+                          if (ids === null) return p;
+                          return {
+                            ...p,
+                            replacedFixedCostIds: ids,
+                            hasReplacementReferenceError: clearReferenceError
+                              ? false
+                              : p.hasReplacementReferenceError,
+                          };
+                        })
+                      }
+                    />
+                  </div>
+                )}
               </li>
             );
           })}

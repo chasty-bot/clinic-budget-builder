@@ -560,6 +560,15 @@ describe("staffing pay mode", () => {
     expect(statusOf(1)).toBe("valid");
     expect(screen.queryByTestId("staffing-zero-wage-note")).toBeNull();
     expect(screen.queryByTestId("staffing-role-zero-wage")).toBeNull();
+    // The whole replacement UI, including the stale-reference repair UI, is hidden in this mode.
+    expect(screen.queryByRole("heading", { name: "此方案取代的既有固定成本" })).toBeNull();
+    expect(screen.queryByTestId("replacement-reference-error")).toBeNull();
+    expect(screen.queryByTestId("replacement-errors")).toBeNull();
+    expect(screen.queryByRole("button", { name: "確認替代項目" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "確認不取代任何固定成本" })).toBeNull();
+    expect(card(0).queryByRole("checkbox")).toBeNull();
+    expect(card(1).queryByRole("checkbox")).toBeNull();
+    expect(snapshot()).toBe(before);
     // Headcount still counts.
     type(input(roleRow(0, 2), "人數"), "");
     expect(statusOf(0)).toBe("incomplete");
@@ -584,7 +593,16 @@ describe("staffing pay mode", () => {
     expect(statusOf(0)).toBe("incomplete");
     expect(card(0).getByTestId("staffing-zero-wage-note")).toBeInTheDocument();
     expect(statusOf(1)).toBe("incomplete");
+    // Switching back restores the original selections and repair controls without changing data.
+    expect(screen.getAllByRole("heading", { name: "此方案取代的既有固定成本" })).toHaveLength(2);
+    expect(card(0).getByRole("checkbox", { name: /人事/ })).toBeChecked();
+    expect(card(0).getByRole("checkbox", { name: /租金/ })).not.toBeChecked();
     expect(card(1).getByTestId("replacement-reference-error")).toBeInTheDocument();
+    expect(card(1).getByTestId("replacement-kept").textContent).toContain("租金");
+    expect(card(1).getByTestId("replacement-kept").textContent).toContain("已不存在的項目");
+    expect(card(1).getByRole("checkbox", { name: /租金/ })).toBeEnabled();
+    expect(card(1).getByRole("button", { name: "確認不取代任何固定成本" })).toBeEnabled();
+    expect(op()).toEqual(plan);
     type(wage(2), "180000");
     expect(plans()[0]!.roles[2]!.monthlyWagePerPerson).toBe(180000);
     expect(statusOf(0)).toBe("zero_wage_warning");
