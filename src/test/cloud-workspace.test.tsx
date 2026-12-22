@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import "fake-indexeddb/auto";
 import { useProjectWorkspaceState } from "@/hooks/use-project-workspace";
@@ -18,6 +18,15 @@ import { FakeCloud } from "./fakeCloud";
 // IndexedDB draft layer are the real ones.
 
 const make = () => createProjectBundle({ clinicName: "雲端診所", specialtyName: "牙科" });
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
 const ping = (b: ProjectBundle, v: number): ProjectBundle => ({
   ...b,
   settings: { ...b.settings, spaceAreaPing: v },
@@ -79,7 +88,7 @@ describe("workspace on the cloud repository (mock cloud)", () => {
     act(() => result.current.workspace!.update((x) => ping(x, 30)));
     await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
     expect(cloudPing(cloud, b.project.id)).toBe(70); // not overwritten
-    act(() => result.current.workspace!.reloadLatest());
+    await act(async () => result.current.workspace!.reloadLatest());
     await waitFor(() => expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(70));
     expect(result.current.workspace?.saveStatus).toBe("saved");
     act(() => result.current.workspace!.update((x) => ping(x, 71)));
@@ -201,5 +210,178 @@ describe("workspace on the cloud repository (mock cloud)", () => {
     await other.remove(b.project.id, 1);
     const { result } = await open(b.project.id);
     expect(result.current.status).toBe("missing");
+  });
+
+  it("CW11 reload success fetches first, then clears the old pending edit and draft and shows that exact cloud bundle", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 70), 1, other);
+    act(() => result.current.workspace!.update((x) => ping(x, 30)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
+    await waitFor(async () =>
+      expect(
+        ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+      ).toBe(30),
+    );
+
+    const pendingFetch = deferred<Awaited<ReturnType<FakeCloud["fetchOne"]>>>();
+    const originalFetch = cloud.fetchOne.bind(cloud);
+    const fetchSpy = vi.spyOn(cloud, "fetchOne").mockReturnValue(pendingFetch.promise);
+    let reload!: Promise<void>;
+    act(() => {
+      reload = result.current.workspace!.reloadLatest();
+    });
+
+    expect(getAutosaveQueue().getPending(b.project.id)?.settings.spaceAreaPing).toBe(30);
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(1);
+    expect(result.current.workspace?.saveStatus).toBe("conflict");
+    expect(
+      ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+    ).toBe(30);
+
+    await act(async () => {
+      pendingFetch.resolve(await originalFetch(b.project.id));
+      await reload;
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(70);
+    expect(result.current.workspace?.bundle.version).toBe(2);
+    expect(result.current.workspace?.saveStatus).toBe("saved");
+    expect(getAutosaveQueue().getPending(b.project.id)).toBeNull();
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(2);
+    expect(await getDraft(b.project.id)).toBeNull();
+  });
+
+  it("CW12 a refresh failure preserves the pending bundle, base version, conflict state and IndexedDB draft", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 70), 1, other);
+    act(() => result.current.workspace!.update((x) => ping(x, 30)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
+    await waitFor(async () =>
+      expect(
+        ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+      ).toBe(30),
+    );
+    const saveError = result.current.workspace!.saveError;
+    cloud.offline = true;
+
+    await act(async () => result.current.workspace!.reloadLatest());
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(30);
+    expect(result.current.workspace?.saveStatus).toBe("conflict");
+    expect(result.current.workspace?.saveError).toBe(saveError);
+    expect(getAutosaveQueue().getPending(b.project.id)?.settings.spaceAreaPing).toBe(30);
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(1);
+    expect(
+      ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+    ).toBe(30);
+    expect(result.current.notices.join()).toContain("重新載入最新版本失敗");
+  });
+
+  it("CW13 a successful fetch with no usable project still preserves all local unsaved data", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await other.remove(b.project.id, 1);
+    cloud.offline = true;
+    act(() => result.current.workspace!.update((x) => ping(x, 11)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("error"));
+    await waitFor(async () => expect(await getDraft(b.project.id)).not.toBeNull());
+    cloud.offline = false;
+
+    await act(async () => result.current.workspace!.reloadLatest());
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(11);
+    expect(result.current.workspace?.saveStatus).toBe("error");
+    expect(getAutosaveQueue().getPending(b.project.id)?.settings.spaceAreaPing).toBe(11);
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(1);
+    expect(
+      ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+    ).toBe(11);
+    expect(result.current.notices.join()).toContain("重新載入最新版本失敗");
+  });
+
+  it("CW14 an edit made while refresh is waiting is kept with its draft instead of being discarded", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 70), 1, other);
+    act(() => result.current.workspace!.update((x) => ping(x, 30)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
+    await waitFor(async () => expect(await getDraft(b.project.id)).not.toBeNull());
+
+    const pendingFetch = deferred<Awaited<ReturnType<FakeCloud["fetchOne"]>>>();
+    const originalFetch = cloud.fetchOne.bind(cloud);
+    vi.spyOn(cloud, "fetchOne").mockReturnValue(pendingFetch.promise);
+    let reload!: Promise<void>;
+    act(() => {
+      reload = result.current.workspace!.reloadLatest();
+    });
+    act(() => result.current.workspace!.update((x) => ping(x, 31)));
+    await waitFor(async () =>
+      expect(
+        ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+      ).toBe(31),
+    );
+
+    await act(async () => {
+      pendingFetch.resolve(await originalFetch(b.project.id));
+      await reload;
+    });
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(31);
+    expect(result.current.workspace?.saveStatus).toBe("conflict");
+    expect(getAutosaveQueue().getPending(b.project.id)?.settings.spaceAreaPing).toBe(31);
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(1);
+    expect(
+      ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+    ).toBe(31);
+    expect(result.current.notices.join()).toContain("重新載入最新版本已取消");
+    expect(cloudPing(cloud, b.project.id)).toBe(70);
+  });
+
+  it("CW15 repeated triggers share one in-flight refresh instead of starting competing reloads", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 72), 1, other);
+    const pendingFetch = deferred<Awaited<ReturnType<FakeCloud["fetchOne"]>>>();
+    const originalFetch = cloud.fetchOne.bind(cloud);
+    const fetchSpy = vi.spyOn(cloud, "fetchOne").mockReturnValue(pendingFetch.promise);
+
+    const first = result.current.workspace!.reloadLatest();
+    const second = result.current.workspace!.reloadLatest();
+    expect(second).toBe(first);
+    await act(async () => {
+      pendingFetch.resolve(await originalFetch(b.project.id));
+      await Promise.all([first, second]);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(72);
+    expect(result.current.workspace?.bundle.version).toBe(2);
+  });
+
+  it("CW16 retry after a failed reload clears the old pending edit and draft only after the second fetch succeeds", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    cloud.offline = true;
+    act(() => result.current.workspace!.update((x) => ping(x, 9)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("error"));
+    await waitFor(async () => expect(await getDraft(b.project.id)).not.toBeNull());
+    await act(async () => result.current.workspace!.reloadLatest());
+    expect(getAutosaveQueue().getPending(b.project.id)).not.toBeNull();
+    expect(await getDraft(b.project.id)).not.toBeNull();
+
+    cloud.offline = false;
+    await commitProject(ping(b, 80), 1, other);
+    await act(async () => result.current.workspace!.reloadLatest());
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(80);
+    expect(result.current.workspace?.bundle.version).toBe(2);
+    expect(result.current.workspace?.saveStatus).toBe("saved");
+    expect(getAutosaveQueue().getPending(b.project.id)).toBeNull();
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(2);
+    expect(await getDraft(b.project.id)).toBeNull();
+    expect(result.current.notices.join()).not.toContain("重新載入最新版本失敗");
   });
 });

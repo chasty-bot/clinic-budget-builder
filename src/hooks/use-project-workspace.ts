@@ -124,8 +124,8 @@ export interface Workspace {
   saveStatus: SaveStatus;
   saveError: string | null;
   retrySave: () => void;
-  /** Conflict resolution: discard local edits and load the latest saved version. */
-  reloadLatest: () => void;
+  /** Conflict resolution: fetch first, then discard only the local edits present at its start. */
+  reloadLatest: () => Promise<void>;
   /** Conflict resolution: save local edits as a new independent project; resolves to its id. */
   saveAsCopy: () => Promise<string | null>;
 }
@@ -158,8 +158,8 @@ export function useProjectWorkspaceState(projectId: string) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [saveState, setSaveState] = useState<ProjectSaveState>(() => queue.getState(projectId));
   const [notices, setNotices] = useState<string[]>([]);
-  const [reloadKey, setReloadKey] = useState(0);
   const current = useRef<ProjectBundle | null>(null);
+  const reloadInFlight = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -252,7 +252,7 @@ export function useProjectWorkspaceState(projectId: string) {
       current.current = null;
       void queue.flush();
     };
-  }, [projectId, queue, reloadKey]);
+  }, [projectId, queue]);
 
   const update = useCallback(
     (fn: (b: ProjectBundle) => ProjectBundle) => {
@@ -283,12 +283,94 @@ export function useProjectWorkspaceState(projectId: string) {
 
   const retrySave = useCallback(() => void queue.flush(), [queue]);
 
-  const reloadLatest = useCallback(() => {
-    queue.discard(projectId);
-    const latest = getProjectRepository().getProject(projectId);
-    queue.setBaseVersion(projectId, persistedVersionOf(latest));
-    void deleteDraft(projectId).catch(() => {});
-    setReloadKey((k) => k + 1);
+  const reloadLatest = useCallback((): Promise<void> => {
+    if (reloadInFlight.current) return reloadInFlight.current;
+
+    const startingBundle = current.current;
+    const startingPending = queue.getPending(projectId);
+    if (!startingBundle) return Promise.resolve();
+
+    const run = (async () => {
+      const repo = getProjectRepository();
+      if (!isRemoteRepository(repo)) {
+        setNotices((n) => [
+          ...n.filter((x) => !x.startsWith("重新載入最新版本")),
+          "重新載入最新版本失敗：目前無法讀取雲端資料，您的修改與本機草稿都已保留。請稍後重試。",
+        ]);
+        return;
+      }
+
+      let latest: ProjectBundle | null;
+      try {
+        // Never treat the previously fetched copy as the result of this reload.
+        await repo.refreshProject(projectId);
+        latest = repo.getProject(projectId);
+        if (!latest || latest.project.id !== projectId)
+          throw new Error("Latest project unavailable");
+      } catch {
+        if (current.current?.project.id === projectId)
+          setNotices((n) => [
+            ...n.filter((x) => !x.startsWith("重新載入最新版本")),
+            "重新載入最新版本失敗：目前無法取得雲端最新資料，您的修改、版本資訊與本機草稿都已保留。請稍後重試。",
+          ]);
+        return;
+      }
+
+      // The project may have changed or this hook may have unmounted while fetching.
+      if (current.current?.project.id !== projectId) return;
+      // Identity changes on every edit and when a pending save settles. In either case this
+      // reload no longer knows which local data the user intended to discard, so keep it all.
+      if (current.current !== startingBundle || queue.getPending(projectId) !== startingPending) {
+        setNotices((n) => [
+          ...n.filter((x) => !x.startsWith("重新載入最新版本")),
+          "重新載入最新版本已取消：讀取期間有新的修改或保存狀態變更，為保留您的修改與本機草稿，尚未切換到雲端版本。請再次重新載入。",
+        ]);
+        return;
+      }
+
+      queue.discard(projectId);
+      queue.setBaseVersion(projectId, persistedVersionOf(latest));
+      current.current = latest;
+      setSaveState({ kind: "saved" });
+      setState({ kind: "ready", bundle: latest });
+      setNotices((n) => n.filter((x) => !x.startsWith("重新載入最新版本")));
+
+      try {
+        await deleteDraft(projectId);
+      } catch {
+        setNotices((n) => [
+          ...n.filter((x) => !x.startsWith("重新載入最新版本")),
+          "重新載入最新版本已載入雲端資料，但舊本機草稿未能清除；雲端資料不受影響。",
+        ]);
+        return;
+      }
+
+      // An edit can arrive while the draft deletion is in flight. Its own draft write may have
+      // lost the race with that deletion, so write the newer pending bundle again if needed.
+      const newest = current.current;
+      if (newest !== latest && newest?.project.id === projectId && queue.getPending(projectId)) {
+        const baseVersion = queue.getBaseVersion(projectId) ?? persistedVersionOf(latest);
+        await putDraft({
+          projectId,
+          baseVersion,
+          draftVersion: baseVersion + 1,
+          revision: nextRevision(),
+          syncedToMain: false,
+          bundle: newest,
+          savedAt: new Date().toISOString(),
+        }).catch(() => {});
+        setNotices((n) => [
+          ...n.filter((x) => !x.startsWith("重新載入最新版本")),
+          "重新載入最新版本期間的新修改已保留，並已繼續保存流程。",
+        ]);
+      }
+    })();
+
+    const tracked = run.finally(() => {
+      if (reloadInFlight.current === tracked) reloadInFlight.current = null;
+    });
+    reloadInFlight.current = tracked;
+    return tracked;
   }, [projectId, queue]);
 
   const saveAsCopy = useCallback(async () => {

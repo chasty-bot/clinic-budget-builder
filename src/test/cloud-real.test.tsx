@@ -111,7 +111,7 @@ describe.skipIf(!sessionFile)("REAL cloud: app code against the real database", 
     });
     await deviceB.refreshProject(id);
     expect(deviceB.getProject(id)?.settings.spaceAreaPing).toBe(55); // not overwritten
-    act(() => result.current.workspace!.reloadLatest());
+    await act(async () => result.current.workspace!.reloadLatest());
     await waitFor(() => expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(55), {
       timeout: 10_000,
     });
