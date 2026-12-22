@@ -162,7 +162,9 @@ describe("cloud repository (mock cloud)", () => {
     expect(revoked.status).toBe("error");
     expect(commitErrorMessage(revoked as never)).toBe(new CloudAccessError().message);
     expect(lost).toHaveBeenCalled();
-    expect((cloud.rows.get(b.project.id)!.bundle as ProjectBundle).settings.spaceAreaPing).toBeNull();
+    expect(
+      (cloud.rows.get(b.project.id)!.bundle as ProjectBundle).settings.spaceAreaPing,
+    ).toBeNull();
   });
 
   it("CR10 a cloud row that is not a valid project is skipped with a notice and left untouched", async () => {
@@ -254,6 +256,8 @@ describe("autosave queue on the cloud repository (mock cloud)", () => {
     await queue.flush();
     expect(cloud.commits).toBe(commits); // never retried by itself
     expect(queue.getPending(b.project.id)?.settings.spaceAreaPing).toBe(9);
-    expect((cloud.rows.get(b.project.id)!.bundle as ProjectBundle).settings.spaceAreaPing).toBe(100);
+    expect((cloud.rows.get(b.project.id)!.bundle as ProjectBundle).settings.spaceAreaPing).toBe(
+      100,
+    );
   });
 });

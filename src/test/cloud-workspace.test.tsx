@@ -36,7 +36,7 @@ describe("workspace on the cloud repository (mock cloud)", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    indexedDB = new IDBFactory();
+    globalThis.indexedDB = new IDBFactory();
     resetDraftDbForTests();
     cloud = new FakeCloud();
     device = new CloudProjectRepository(cloud);
@@ -113,8 +113,9 @@ describe("workspace on the cloud repository (mock cloud)", () => {
     await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("error"));
     expect(cloudPing(cloud, b.project.id)).toBeNull();
     await waitFor(async () =>
-      expect(((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings
-        .spaceAreaPing).toBe(9),
+      expect(
+        ((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings.spaceAreaPing,
+      ).toBe(9),
     );
     cloud.offline = false;
     act(() => result.current.workspace!.retrySave());

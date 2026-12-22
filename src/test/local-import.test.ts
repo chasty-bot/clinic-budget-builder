@@ -157,8 +157,10 @@ describe("one-time import of local projects (mock cloud)", () => {
   it("LI10 only formal project keys are scanned: index, drafts' conflict backups and corrupt backups are ignored", () => {
     localStorage.setItem(`${KEY_PREFIX}corrupt_backup:project:x:1`, "{}");
     localStorage.setItem(`${KEY_PREFIX}draft_conflict_backup:x:1`, "{}");
-    expect(scanLocalProjects(localStorage).map((c) => c.id).sort()).toEqual(
-      [a.project.id, b.project.id].sort(),
-    );
+    expect(
+      scanLocalProjects(localStorage)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual([a.project.id, b.project.id].sort());
   });
 });

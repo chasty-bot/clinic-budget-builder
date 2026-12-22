@@ -8,6 +8,13 @@
       "when": 1797929856835,
       "tag": "0000_cloud_sync_access_and_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797930682544,
+      "tag": "0001_cloud_sync_tighten_table_privileges",
+      "breakpoints": true
     }
   ]
 }
