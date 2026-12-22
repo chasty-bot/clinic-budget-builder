@@ -1,4 +1,4 @@
-/** NF01–NF12: shared thousands-separated number input and its four panel consumers. */
+/** NF01–NF13: shared thousands-separated number input and its four panel consumers. */
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -157,6 +157,18 @@ describe("NumberInput pasted formats and input methods", () => {
     expect(input().value).toBe("");
     expect(onValueChange).toHaveBeenLastCalledWith(null);
     expect(onValueChange).not.toHaveBeenCalledWith(0);
+  });
+
+  it.each([
+    ["12 000", 12000],
+    ["1 2", 12],
+  ])("NF13 internal whitespace in %s emits no number", (text, forbiddenValue) => {
+    const onValueChange = vi.fn();
+    render(<NumberInput aria-label="金額" value={500} onValueChange={onValueChange} />);
+    change(input(), text);
+    expect(input().value).toBe(text);
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(onValueChange).not.toHaveBeenCalledWith(forbiddenValue);
   });
 
   it("NF11 text being composed by an input method is left alone and converted only when composing ends", () => {

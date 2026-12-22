@@ -11,16 +11,18 @@ interface Props extends Omit<React.ComponentProps<"input">, "value" | "onChange"
 
 /**
  * Turns typed or pasted text into plain number text: full-width digits, comma, point and minus
- * become their half-width forms, and grouping commas, NT$ / $ signs and spaces are dropped.
- * Anything else is left as it is, so unrecognised text never turns into a number.
+ * become their half-width forms, and grouping commas and a prefix NT$ / $ sign are dropped.
+ * Only surrounding whitespace and whitespace after the currency sign are dropped; anything else
+ * is left as it is, so unrecognised text never turns into a number.
  */
 function normalizeNumericText(text: string): string {
   return text
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/．/g, ".")
     .replace(/[－−]/g, "-")
-    .replace(/(?:NT|ＮＴ)?[$＄]/gi, "")
-    .replace(/[,，\s]/g, "");
+    .trim()
+    .replace(/^(?:NT|ＮＴ)?[$＄]\s*/i, "")
+    .replace(/[,，]/g, "");
 }
 
 /** Group only the integer part; the sign, decimal digits and a trailing decimal point stay intact. */
