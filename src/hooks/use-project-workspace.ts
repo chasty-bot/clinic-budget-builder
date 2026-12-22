@@ -13,7 +13,11 @@ import {
   type OperatingSummaryResult,
 } from "@/engine/operatingCalculator";
 import { calculateStaffingSummary, type StaffingSummary } from "@/engine/staffingCalculator";
-import { calculateStaffingComparison, type StaffingComparison } from "@/engine/staffingComparison";
+import {
+  buildStaffingOperatingPlan,
+  calculateStaffingComparison,
+  type StaffingComparison,
+} from "@/engine/staffingComparison";
 import { normalizeDisabledCategoryIds } from "@/lib/categoryRules";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
@@ -37,9 +41,64 @@ import {
   resolveDraft,
 } from "@/lib/projectDraftStore";
 import type { BudgetSummaryResult, ExpenseCategory } from "@/types/budget";
+import type { OperatingPlan } from "@/types/operatingPlan";
 
 export { AUTOSAVE_DELAY_MS };
 export type SaveStatus = "saved" | "saving" | "error" | "conflict";
+
+/**
+ * How the stored adoptedStaffingPlanId is being used right now. Derived, never stored.
+ * "paused": existing_fixed_costs mode keeps the id without applying it. "error": custom_staffing
+ * mode with an id that cannot be applied; the id is kept and no operating number may be shown.
+ */
+export type StaffingAdoption =
+  | { status: "none" }
+  | { status: "paused"; planId: string; planName: string | null }
+  | { status: "applied"; planId: string; planName: string }
+  | { status: "error"; planId: string; planName: string | null; reasons: string[] };
+
+/**
+ * Decides whether the adopted staffing plan applies. Only a plan that is the single match for
+ * the id, usable, and computable in the comparison is applied; then the operating plan to
+ * calculate with is the derived one (in memory only). Nothing here clears, repairs or replaces
+ * the adopted id, and an invalid adoption never falls back to another plan.
+ */
+export function resolveStaffingAdoption(
+  operatingPlan: OperatingPlan,
+  staffing: StaffingSummary,
+  comparison: StaffingComparison,
+): { adoption: StaffingAdoption; derivedPlan: OperatingPlan | null } {
+  const planId = operatingPlan.adoptedStaffingPlanId;
+  if (planId === null) return { adoption: { status: "none" }, derivedPlan: null };
+  const matches = operatingPlan.staffingPlans
+    .map((plan, index) => ({ plan, index }))
+    .filter((m) => m.plan.id === planId);
+  const only = matches.length === 1 ? matches[0] : undefined;
+  const planName = only ? only.plan.name.trim() || "（未命名方案）" : null;
+  if (operatingPlan.staffingPayMode !== "custom_staffing")
+    return { adoption: { status: "paused", planId, planName }, derivedPlan: null };
+
+  const error = (reasons: string[]) => ({
+    adoption: { status: "error" as const, planId, planName, reasons },
+    derivedPlan: null,
+  });
+  if (matches.length === 0) return error(["找不到採用的方案，方案可能已被移除或資料已損毀"]);
+  if (!only) return error(["採用的方案編號對應到多組方案，無法確定套用哪一組"]);
+  const result = staffing.plans[only.index];
+  const compared = comparison.plans[only.index];
+  if (!result || result.planId !== planId || !compared || compared.planId !== planId)
+    return error(["方案資料無法對應，請重新整理後再試"]);
+  if (compared.finance.status !== "ok") {
+    const reasons = compared.finance.status === "unavailable" ? compared.finance.reasons : [];
+    return error(reasons.length > 0 ? reasons : ["方案資料不完整"]);
+  }
+  if (!result.isUsable || only.plan.hasReplacementReferenceError) return error(["方案資料不完整"]);
+  if (result.totalMonthlyWage === null) return error(["方案薪酬總額尚無法計算"]);
+  return {
+    adoption: { status: "applied", planId, planName: planName ?? "" },
+    derivedPlan: buildStaffingOperatingPlan(operatingPlan, only.plan, result.totalMonthlyWage),
+  };
+}
 
 export interface Workspace {
   bundle: ProjectBundle;
@@ -47,8 +106,14 @@ export interface Workspace {
   budget: BudgetSummaryResult;
   /** S: pre-opening funding before contingency (B = S + contingency). */
   preOpeningSubtotal: number;
-  /** V1.1 operating results (revenue, costs, break-even, scenarios, loss runway). */
+  /**
+   * V1.1 operating results (revenue, costs, break-even, scenarios, loss runway). With a validly
+   * adopted staffing plan these are the adopted results. While `staffingAdoption.status` is
+   * "error" they must not be shown at all: they are not the adopted plan's results.
+   */
   operating: OperatingSummaryResult;
+  /** Whether the adopted staffing plan is applied, paused or broken, with the reasons. */
+  staffingAdoption: StaffingAdoption;
   /** Staffing plan wages, status and replacement checks. Input checks only; no P&L here. */
   staffing: StaffingSummary;
   /** Read-only comparison of the staffing plans; never stored and never replaces `operating`. */
@@ -237,27 +302,11 @@ export function useProjectWorkspaceState(projectId: string) {
     [budget],
   );
 
-  // Operating results depend only on the operating plan and the working capital inputs, and the
-  // budget above does not depend on the operating plan, so neither recomputes the other.
+  // The budget above does not depend on the operating plan, so neither recomputes the other.
   const operatingPlan = bundle?.operatingPlan;
   const monthlyWorkingCapital = settings?.monthlyWorkingCapital;
   const reserveMonths = settings?.reserveMonths;
   const workingCapitalTotal = budget?.workingCapitalTotal;
-  const operating = useMemo(
-    () =>
-      operatingPlan && workingCapitalTotal !== undefined
-        ? calculateOperatingSummary({
-            operatingPlan,
-            workingCapital: {
-              monthlyWorkingCapital: monthlyWorkingCapital ?? null,
-              reserveMonths: reserveMonths ?? null,
-              workingCapitalTotal,
-            },
-          })
-        : null,
-    [operatingPlan, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
-  );
-
   // Staffing results are derived on their own and never written back into the bundle.
   const staffingPlans = operatingPlan?.staffingPlans;
   const fixedCosts = operatingPlan?.fixedCosts;
@@ -270,7 +319,7 @@ export function useProjectWorkspaceState(projectId: string) {
     [staffingPlans, fixedCosts, staffingPayMode],
   );
 
-  // Each plan is compared on its own derived fixed costs; `operating` above is left as it is.
+  // Each plan is compared on its own derived fixed costs, always from the original plan.
   const staffingComparison = useMemo(
     () =>
       operatingPlan && staffing && workingCapitalTotal !== undefined
@@ -287,17 +336,43 @@ export function useProjectWorkspaceState(projectId: string) {
     [operatingPlan, staffing, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
   );
 
+  // The adopted staffing plan, when it applies, swaps in its derived fixed costs for the one
+  // formal operating calculation. The derived plan lives only here and is never saved.
+  const adoptionState = useMemo(
+    () =>
+      operatingPlan && staffing && staffingComparison
+        ? resolveStaffingAdoption(operatingPlan, staffing, staffingComparison)
+        : null,
+    [operatingPlan, staffing, staffingComparison],
+  );
+  const appliedPlan = adoptionState?.derivedPlan ?? operatingPlan;
+  const operating = useMemo(
+    () =>
+      appliedPlan && workingCapitalTotal !== undefined
+        ? calculateOperatingSummary({
+            operatingPlan: appliedPlan,
+            workingCapital: {
+              monthlyWorkingCapital: monthlyWorkingCapital ?? null,
+              reserveMonths: reserveMonths ?? null,
+              workingCapitalTotal,
+            },
+          })
+        : null,
+    [appliedPlan, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
+  );
+
   const saveStatus: SaveStatus = saveState.kind;
   const saveError =
     saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
-    bundle && budget && operating && staffing && staffingComparison
+    bundle && budget && operating && staffing && staffingComparison && adoptionState
       ? {
           bundle,
           categories,
           budget,
           preOpeningSubtotal,
           operating,
+          staffingAdoption: adoptionState.adoption,
           staffing,
           staffingComparison,
           update,

@@ -19,6 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberInput } from "@/components/NumberInput";
 import { StaffingComparisonTable } from "@/components/workspace/StaffingComparisonTable";
 import {
+  calculateStaffingPlan,
   STAFFING_ISSUE_LABELS,
   validateReplacedFixedCostIds,
   type StaffingPlanResult,
@@ -322,7 +323,7 @@ function ReplacementSection({
 }
 
 export function StaffingPlansPanel() {
-  const { bundle, staffing, update } = useWorkspace();
+  const { bundle, staffing, staffingComparison, staffingAdoption, update } = useWorkspace();
   const { staffingPlans, fixedCosts, adoptedStaffingPlanId, staffingPayMode } =
     bundle.operatingPlan;
   const custom = staffingPayMode === "custom_staffing";
@@ -357,6 +358,28 @@ export function StaffingPlansPanel() {
         ? b
         : { ...b, operatingPlan: { ...b.operatingPlan, staffingPayMode: mode } },
     );
+
+  // Adoption only ever writes adoptedStaffingPlanId, through the same update() and save flow.
+  // Checked again on the latest bundle: custom mode only, and only a plan that is still usable.
+  const adoptPlan = (index: number, id: string) =>
+    update((b) => {
+      const op = b.operatingPlan;
+      const plan = op.staffingPlans[index];
+      if (op.staffingPayMode !== "custom_staffing" || !plan || plan.id !== id) return b;
+      if (op.adoptedStaffingPlanId === id) return b;
+      if (op.staffingPlans.filter((p) => p.id === id).length !== 1) return b;
+      if (!calculateStaffingPlan(plan, op.fixedCosts, op.staffingPayMode).isUsable) return b;
+      return { ...b, operatingPlan: { ...op, adoptedStaffingPlanId: id } };
+    });
+  const cancelAdoption = () =>
+    update((b) =>
+      b.operatingPlan.adoptedStaffingPlanId === null
+        ? b
+        : { ...b, operatingPlan: { ...b.operatingPlan, adoptedStaffingPlanId: null } },
+    );
+  // An adopted id with no plan card to show it on still needs its notice and its way out.
+  const adoptionOrphaned =
+    adoptedStaffingPlanId !== null && !staffingPlans.some((p) => p.id === adoptedStaffingPlanId);
 
   const addPlan = () =>
     setPlans((plans) => {
@@ -426,6 +449,25 @@ export function StaffingPlansPanel() {
             : "人事費用沿用固定營運成本中的金額，各方案只比較職務與人數。薪酬欄位已鎖定，先前填寫的薪酬與替代項目都會保留，切回「自行設定薪酬」即可繼續編輯。"}
         </p>
       </div>
+      {adoptionOrphaned && (
+        <div
+          className="mt-3 space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+          role="alert"
+          data-testid="staffing-adoption-orphan"
+        >
+          <p className="font-semibold text-destructive">
+            {custom ? "採用方案資料不完整" : "目前採用已暫停"}
+          </p>
+          <p className="text-muted-foreground">
+            {custom
+              ? "找不到先前採用的方案，方案可能已被移除或資料已損毀。總覽暫不顯示營運分析數字；取消採用後會改以原始營運資料計算。"
+              : "先前採用的方案已找不到，目前也未套用。可以在這裡取消採用。"}
+          </p>
+          <Button size="sm" variant="outline" onClick={cancelAdoption}>
+            取消採用
+          </Button>
+        </div>
+      )}
       {atLimit && (
         <p className="mt-2 text-sm text-muted-foreground" data-testid="staffing-limit-note">
           已達 {MAX_STAFFING_PLANS} 組方案上限；刪除其中一組後才能再新增。
@@ -449,6 +491,10 @@ export function StaffingPlansPanel() {
             const st = STATUS[status];
             const adopted = adoptedStaffingPlanId === plan.id;
             const planLabel = plan.name.trim() || "（未命名方案）";
+            const finance = staffingComparison.plans[index]?.finance;
+            const adoptable = custom && finance?.status === "ok";
+            const blockedReasons = finance?.status === "unavailable" ? finance.reasons : [];
+            const adoptionBroken = adopted && staffingAdoption.status === "error";
             return (
               <li
                 key={`${plan.id}-${index}`}
@@ -588,6 +634,78 @@ export function StaffingPlansPanel() {
                     </p>
                   </div>
                 </div>
+
+                {(custom || adopted) && (
+                  <div
+                    className="space-y-2 rounded-lg border p-3 text-sm"
+                    data-testid="staffing-adoption"
+                    data-adoption={
+                      !adopted ? "none" : !custom ? "paused" : adoptionBroken ? "error" : "applied"
+                    }
+                  >
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                      <p className="min-w-0 font-semibold">
+                        {!adopted
+                          ? "尚未採用"
+                          : !custom
+                            ? "目前採用已暫停"
+                            : adoptionBroken
+                              ? "目前採用（資料不完整，尚未套用）"
+                              : "目前採用"}
+                      </p>
+                      {adopted ? (
+                        <Button size="sm" variant="outline" onClick={cancelAdoption}>
+                          取消採用
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          disabled={!adoptable}
+                          onClick={() => adoptPlan(index, plan.id)}
+                        >
+                          採用此方案
+                        </Button>
+                      )}
+                    </div>
+                    {adopted && !custom && (
+                      <p className="text-muted-foreground">
+                        「沿用既有固定成本」不套用人力方案，營運分析以原始營運資料計算。切回「自行設定薪酬」後會重新檢查此方案並恢復套用。
+                      </p>
+                    )}
+                    {adopted && custom && !adoptionBroken && (
+                      <p className="text-muted-foreground">
+                        總覽的營運分析以此方案的薪酬取代所選固定成本後計算；原固定成本資料不會被修改。
+                      </p>
+                    )}
+                    {adoptionBroken && staffingAdoption.status === "error" && (
+                      <div className="text-destructive" role="alert">
+                        <p>採用方案資料不完整，總覽暫不顯示營運分析數字：</p>
+                        <ul className="list-disc pl-5">
+                          {staffingAdoption.reasons.map((r, i) => (
+                            <li key={i}>{r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {!adopted && !adoptable && (
+                      <div className="text-muted-foreground" data-testid="staffing-adopt-blocked">
+                        <p>此方案目前不能採用：</p>
+                        <ul className="list-disc pl-5">
+                          {(blockedReasons.length > 0 ? blockedReasons : ["方案資料不完整"]).map(
+                            (r, i) => (
+                              <li key={i}>{r}</li>
+                            ),
+                          )}
+                        </ul>
+                      </div>
+                    )}
+                    {!adopted && adoptable && adoptedStaffingPlanId !== null && (
+                      <p className="text-muted-foreground">
+                        採用後會取代目前採用的方案；同一時間只會採用一組。
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {custom && (
                   <div className="space-y-2">

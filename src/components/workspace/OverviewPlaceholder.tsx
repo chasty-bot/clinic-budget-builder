@@ -1,5 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, CheckCircle2, CircleAlert, Info, LayoutDashboard } from "lucide-react";
+import {
+  ArrowDown,
+  CheckCircle2,
+  CircleAlert,
+  Info,
+  LayoutDashboard,
+  TriangleAlert,
+} from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -205,9 +212,58 @@ function TextRow({
   );
 }
 
-/** Operating presentation only: every calculated value is read from workspace.operating. */
+/**
+ * Shown instead of the whole operating analysis while the adopted staffing plan cannot be
+ * applied. It reads nothing but the adoption state, so no operating number, original or
+ * adopted, can reach the screen from here.
+ */
+function AdoptionErrorNotice({ projectId, reasons }: { projectId: string; reasons: string[] }) {
+  return (
+    <section
+      aria-label="營運財務分析"
+      className="space-y-4 border-t pt-6"
+      data-testid="operating-analysis"
+      data-adoption="error"
+    >
+      <h2 className="text-lg font-semibold">營運財務分析</h2>
+      <Card
+        className="space-y-3 border-destructive/40 bg-destructive/5 p-6"
+        role="alert"
+        data-testid="adoption-error"
+      >
+        <h3 className="flex items-start gap-2 font-semibold text-destructive">
+          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" />
+          採用方案資料不完整
+        </h3>
+        <p className="text-sm text-muted-foreground">
+          目前採用的人力方案無法套用，因此暫不顯示任何營運分析數字。請修正方案資料，或取消採用後改以原始營運資料計算。開辦預算指標不受影響。
+        </p>
+        <ul className="list-disc space-y-0.5 pl-5 text-sm" data-testid="adoption-error-reasons">
+          {reasons.map((reason, i) => (
+            <li key={i}>{reason}</li>
+          ))}
+        </ul>
+        <Button asChild variant="outline" size="sm">
+          <Link to="/projects/$projectId" params={{ projectId }} search={{ tab: "operating" }}>
+            前往人力方案設定
+          </Link>
+        </Button>
+      </Card>
+    </section>
+  );
+}
+
+/** Gate at the outermost level: a broken adoption never mounts the analysis below. */
 function OperatingAnalysis() {
-  const { operating, bundle, budget } = useWorkspace();
+  const { staffingAdoption, bundle } = useWorkspace();
+  if (staffingAdoption.status === "error")
+    return <AdoptionErrorNotice projectId={bundle.project.id} reasons={staffingAdoption.reasons} />;
+  return <OperatingAnalysisContent />;
+}
+
+/** Operating presentation only: every calculated value is read from workspace.operating. */
+function OperatingAnalysisContent() {
+  const { operating, bundle, budget, staffingAdoption } = useWorkspace();
   const plan = bundle.operatingPlan;
   const { revenue, fixedCosts, variableCosts } = plan;
   const isEmpty =
@@ -261,6 +317,12 @@ function OperatingAnalysis() {
         <div className="min-w-0">
           <h2 className="text-lg font-semibold">營運財務分析</h2>
           <p className="text-sm text-muted-foreground">依每月營運資料推估，不影響開辦預算指標。</p>
+          {staffingAdoption.status === "applied" && (
+            <p className="text-sm text-primary" data-testid="adoption-applied">
+              已套用人力方案「{staffingAdoption.planName}
+              」：固定成本以該方案的薪酬取代所選的既有固定成本後計算。
+            </p>
+          )}
         </div>
         <Button asChild variant="outline" size="sm">
           <Link

@@ -192,15 +192,16 @@ describe("staffing comparison table", () => {
     expect(row("comparison-original-fixed")).toHaveLength(3);
   });
 
-  it("SCP06 the comparison changes nothing: the bundle, the original operating result and the adopted id stay", async () => {
+  it("SCP06 the comparison changes nothing: the bundle and the adopted id stay, and the formal result follows the adopted plan", async () => {
     await open(operating([planA(), planB()], "custom_staffing", { adoptedStaffingPlanId: "sp-b" }));
     const w = ws!;
     expect(w.bundle.operatingPlan).toEqual(
       operating([planA(), planB()], "custom_staffing", { adoptedStaffingPlanId: "sp-b" }),
     );
-    // The original result still uses the original fixed costs, adopted plan or not.
-    expect(w.operating.fixedCostTotal).toEqual({ status: "ok", value: 400000 });
-    expect(w.operating.operatingBalance).toEqual({ status: "ok", value: 360000 });
+    // Phase 4C: the formal result is the adopted plan B's; the table still compares from the original.
+    expect(w.operating.fixedCostTotal).toEqual({ status: "ok", value: 230000 });
+    expect(w.operating.operatingBalance).toEqual({ status: "ok", value: 530000 });
+    expect(row("comparison-original-fixed")).toEqual(["NT$ 400,000", "NT$ 400,000"]);
     expect(w.staffingComparison.plans.map((p) => p.finance.status)).toEqual(["ok", "ok"]);
     expect(w.bundle.operatingPlan.adoptedStaffingPlanId).toBe("sp-b");
   });
