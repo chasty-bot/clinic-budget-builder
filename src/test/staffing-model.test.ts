@@ -326,7 +326,7 @@ describe("staffing plan status and wages", () => {
     expect(out.isUsable).toBe(false);
   });
 
-  it("SM09 wages: headcount × wage per role, summed per plan; only complete plans get a total", () => {
+  it("SM09 wages: headcount × wage per role, summed per plan; only complete role wage data gets a total", () => {
     const roles = [
       role({ id: "a", headcount: 2, monthlyWagePerPerson: 45000 }),
       role({ id: "b", name: "醫師", headcount: 1, monthlyWagePerPerson: 180000.5 }),
@@ -484,7 +484,7 @@ describe("staffing pay mode", () => {
     const empty = custom(staffingPlan(), fc);
     expect(empty.status).toBe("incomplete");
     expect(empty.issues).toEqual(["replacement_missing"]);
-    expect(empty.totalMonthlyWage).toBeNull();
+    expect(empty.totalMonthlyWage).toBe(90000);
     expect(empty.isUsable).toBe(false);
 
     const dangling = custom(picked({ replacedFixedCostIds: ["gone"] }), fc);
@@ -513,7 +513,7 @@ describe("staffing pay mode", () => {
     expect(blank.status).toBe("incomplete");
     expect(blank.issues).toEqual(["replacement_amount_blank"]);
     expect(STAFFING_ISSUE_LABELS.replacement_amount_blank).toBe("替代固定成本金額未填");
-    expect(blank.totalMonthlyWage).toBeNull();
+    expect(blank.totalMonthlyWage).toBe(90000);
     expect(blank.isUsable).toBe(false);
     // A blank amount on a fixed cost that is not replaced does not matter here.
     expect(custom(picked(), [{ ...fc[0]!, monthlyAmount: null }, fc[1]!]).status).toBe("valid");
@@ -523,6 +523,63 @@ describe("staffing pay mode", () => {
       "replacement_amount_invalid",
     ]);
     expect(fc).toEqual(fixed());
+  });
+
+  it("薪酬總額獨立於替代項目完整度，所有替代異常仍阻止正式使用", () => {
+    const fc = fixed();
+    const cases = [
+      custom(staffingPlan()),
+      custom(picked({ replacedFixedCostIds: ["gone"] })),
+      custom(picked({ replacedFixedCostIds: ["fc-pay", "fc-pay"] })),
+      custom(picked({ hasReplacementReferenceError: true })),
+      custom(picked(), [fc[0]!, { ...fc[1]!, monthlyAmount: null }]),
+      custom(picked(), [fc[0]!, { ...fc[1]!, monthlyAmount: -1 }]),
+      custom(picked(), [...fc, { ...fc[1]! }]),
+    ];
+    for (const out of cases) {
+      expect(out.totalMonthlyWage).toBe(90000);
+      expect(out.status).toBe("incomplete");
+      expect(out.issues.length).toBeGreaterThan(0);
+      expect(out.isUsable).toBe(false);
+    }
+  });
+
+  it("薪酬不完整不產生部分合計，零薪酬與不聘用仍可合計", () => {
+    for (const r of [
+      role({ name: " " }),
+      role({ headcount: null }),
+      role({ headcount: -1 }),
+      role({ headcount: 1.5 }),
+      role({ headcount: Infinity }),
+      role({ monthlyWagePerPerson: null }),
+      role({ monthlyWagePerPerson: -1 }),
+      role({ monthlyWagePerPerson: NaN }),
+      role({ monthlyWagePerPerson: Infinity }),
+    ]) {
+      const out = custom(staffingPlan({ roles: [role({ id: "filled" }), r] }));
+      expect(out.totalMonthlyWage).toBeNull();
+      expect(out.status).toBe("incomplete");
+      expect(out.isUsable).toBe(false);
+    }
+    expect(custom(staffingPlan({ roles: [] })).totalMonthlyWage).toBeNull();
+    const zero = custom(staffingPlan({ roles: [role({ monthlyWagePerPerson: 0 })] }));
+    expect(zero.totalMonthlyWage).toBe(0);
+    expect(zero.hasZeroWageWarning).toBe(true);
+    expect(zero.status).toBe("incomplete");
+    expect(zero.isUsable).toBe(false);
+    const none = custom(
+      staffingPlan({ roles: [role({ headcount: 0, monthlyWagePerPerson: null })] }),
+    );
+    expect(none.totalMonthlyWage).toBe(0);
+    expect(none.hasZeroWageWarning).toBe(false);
+    expect(none.status).toBe("incomplete");
+    expect(none.isUsable).toBe(false);
+    expect(existing(staffingPlan()).totalMonthlyWage).toBeNull();
+    // A blank plan name still blocks use, but does not invalidate complete role wages.
+    const unnamed = custom(picked({ name: " " }));
+    expect(unnamed.totalMonthlyWage).toBe(90000);
+    expect(unnamed.issues).toEqual(["plan_name_blank"]);
+    expect(unnamed.isUsable).toBe(false);
   });
 
   it("SM22 any fixed cost can be the replaced one, whatever it is called", () => {

@@ -503,7 +503,7 @@ export function StaffingPlansPanel() {
                       <p className="text-muted-foreground">
                         待補：
                         {(result?.issues ?? []).map((i) => STAFFING_ISSUE_LABELS[i]).join("、")}。
-                        {custom && "補齊前不會產生方案薪酬總額。"}
+                        {custom && "補齊前方案仍不可正式套用。"}
                       </p>
                     )}
                     {result?.hasZeroWageWarning && (

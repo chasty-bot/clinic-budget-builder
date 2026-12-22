@@ -627,9 +627,50 @@ describe("staffing pay mode", () => {
     expect(plans()[0]!.replacedFixedCostIds).toEqual(["fc-rent", "fc-power", "fc-pay", "fc-soft"]);
     expect(statusOf(0)).toBe("incomplete");
     expect(card(0).getByTestId("staffing-status").textContent).toContain("替代固定成本金額未填");
-    expect(card(0).getByTestId("staffing-total").textContent).toContain("尚無法計算");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("NT$ 90,000");
     fireEvent.click(card(0).getByRole("checkbox", { name: /軟體訂閱/ }));
     expect(statusOf(0)).toBe("valid");
+  });
+
+  it("替代項目未完成仍顯示薪酬總額，且保留不完整提示與不可使用狀態", async () => {
+    await open(
+      operating([
+        planA({ replacedFixedCostIds: [] }),
+        planA({
+          id: "sp-b",
+          name: "方案 B",
+          replacedFixedCostIds: ["gone"],
+          hasReplacementReferenceError: true,
+        }),
+      ]),
+    );
+    for (const i of [0, 1]) {
+      expect(card(i).getByTestId("staffing-total").textContent).toContain("NT$ 90,000");
+      expect(statusOf(i)).toBe("incomplete");
+      expect(card(i).getByTestId("staffing-status").textContent).toContain(
+        "補齊前方案仍不可正式套用",
+      );
+      expect(card(i).getByTestId("staffing-status").textContent).not.toContain(
+        "不會產生方案薪酬總額",
+      );
+      expect(ws!.staffing.plans[i]!.isUsable).toBe(false);
+    }
+    expect(card(0).getByTestId("staffing-status").textContent).toContain("至少一筆替代固定成本");
+    expect(card(1).getByTestId("replacement-reference-error")).toBeInTheDocument();
+    expect(card(1).getByTestId("staffing-status").textContent).toContain(
+      "替代項目關聯異常尚未解除",
+    );
+    type(input(roleRow(0, 0), "每人每月預估薪酬"), "");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("尚無法計算");
+    type(input(roleRow(0, 0), "每人每月預估薪酬"), "0");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("NT$ 0");
+    expect(card(0).getByTestId("staffing-zero-wage-note")).toBeInTheDocument();
+    expect(statusOf(0)).toBe("incomplete");
+    setMode("沿用既有固定成本");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain(
+      "不計算（沿用既有固定成本）",
+    );
+    expect(ws!.staffing.plans[0]!.totalMonthlyWage).toBeNull();
   });
 
   it("SP16 an original fixed cost with a blank name or amount keeps the operating result unavailable, in either mode", async () => {

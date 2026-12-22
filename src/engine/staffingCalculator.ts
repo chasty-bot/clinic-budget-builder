@@ -71,7 +71,7 @@ export interface StaffingPlanResult {
   issues: StaffingPlanIssue[];
   roles: StaffingRoleResult[];
   /**
-   * Sum of all role wages; null while the plan is incomplete (never a partial total) and
+   * Sum of all role wages; null while role wage data is incomplete (never a partial total) and
    * always null in existing_fixed_costs mode, where plan wages are not used.
    */
   totalMonthlyWage: number | null;
@@ -217,7 +217,9 @@ export function calculateStaffingPlan(
     issues,
     roles,
     totalMonthlyWage:
-      incomplete || !custom ? null : sumDecimals(roles.map((r) => r.monthlyWage ?? 0)),
+      !custom || roles.length === 0 || roles.some((r) => r.monthlyWage === null)
+        ? null
+        : sumDecimals(roles.map((r) => r.monthlyWage ?? 0)),
     totalHeadcount: incomplete
       ? null
       : sumDecimals(plan.roles.map((r) => (isHeadcount(r.headcount) ? r.headcount : 0))),
