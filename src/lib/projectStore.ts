@@ -67,6 +67,33 @@ export interface ProjectRepository {
   takeRecoveryNotices(): string[];
 }
 
+/**
+ * A repository whose formal data lives in the cloud. Its synchronous reads only return the
+ * copy last fetched from the cloud; the cloud database decides every write with an atomic
+ * version check, so Web Locks are not involved.
+ */
+export interface RemoteProjectRepository extends ProjectRepository {
+  readonly remote: true;
+  /** Fetches every project from the cloud; rejects when the cloud cannot be reached. */
+  refreshAll(): Promise<void>;
+  /** Fetches one project from the cloud (or learns that it no longer exists). */
+  refreshProject(projectId: string): Promise<void>;
+  commit(bundle: ProjectBundle, baseVersion: number): Promise<CommitResult>;
+  remove(projectId: string, baseVersion: number): Promise<CommitResult>;
+}
+
+export function isRemoteRepository(r: ProjectRepository): r is RemoteProjectRepository {
+  return (r as Partial<RemoteProjectRepository>).remote === true;
+}
+
+/** The signed-in account is not (or no longer) allowed to use the cloud data. */
+export class CloudAccessError extends Error {
+  constructor() {
+    super("此帳號目前沒有使用許可，修改未能儲存到雲端。請聯絡管理者，或重新登入後再試。");
+    this.name = "CloudAccessError";
+  }
+}
+
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   planning: "規劃中",
   in_progress: "進行中",
@@ -91,6 +118,31 @@ export function normalizeContingencySettings(settings: ClinicSettings): ClinicSe
           ? legacyValue
           : null
         : settings.contingencyFixedValue,
+  };
+}
+
+/**
+ * Reads a stored bundle (browser storage or the cloud) into the current shape. Returns null
+ * when the value is not a bundle of this schema; fields added later are filled in memory.
+ */
+export function parseStoredBundle(value: unknown): ProjectBundle | null {
+  const parsed = value as ProjectBundle | null;
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    parsed.schemaVersion !== SCHEMA_VERSION ||
+    !parsed.project ||
+    !parsed.settings
+  )
+    return null;
+  return {
+    ...parsed,
+    settings: normalizeContingencySettings(parsed.settings),
+    customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
+    disabledCategoryIds: normalizeDisabledCategoryIds(parsed.disabledCategoryIds),
+    items: Array.isArray(parsed.items) ? parsed.items : [],
+    fundingSources: Array.isArray(parsed.fundingSources) ? parsed.fundingSources : [],
+    operatingPlan: normalizeOperatingPlan(parsed.operatingPlan),
   };
 }
 
@@ -154,18 +206,9 @@ export class LocalStorageProjectRepository implements ProjectRepository {
     const raw = this.storage.getItem(projectKey(projectId));
     if (!raw) return null;
     try {
-      const parsed = JSON.parse(raw) as ProjectBundle;
-      if (parsed?.schemaVersion !== SCHEMA_VERSION || !parsed.project || !parsed.settings)
-        throw new Error("bad");
-      return {
-        ...parsed,
-        settings: normalizeContingencySettings(parsed.settings),
-        customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
-        disabledCategoryIds: normalizeDisabledCategoryIds(parsed.disabledCategoryIds),
-        items: Array.isArray(parsed.items) ? parsed.items : [],
-        fundingSources: Array.isArray(parsed.fundingSources) ? parsed.fundingSources : [],
-        operatingPlan: normalizeOperatingPlan(parsed.operatingPlan),
-      };
+      const bundle = parseStoredBundle(JSON.parse(raw));
+      if (!bundle) throw new Error("bad");
+      return bundle;
     } catch {
       this.backupCorrupt(projectKey(projectId), raw);
       return null;
@@ -288,6 +331,13 @@ export async function commitProject(
   repository: ProjectRepository = getProjectRepository(),
 ): Promise<CommitResult> {
   const id = bundle.project.id;
+  if (isRemoteRepository(repository)) {
+    try {
+      return await repository.commit(bundle, baseVersion);
+    } catch (e) {
+      return { status: "error", error: e };
+    }
+  }
   let result: CommitResult;
   try {
     result = await withProjectLock(id, (): CommitResult => {
@@ -320,11 +370,23 @@ export async function commitProject(
   return result;
 }
 
-/** Locked delete: removes the project key, then the index entry. */
+/**
+ * Locked delete: removes the project key, then the index entry. In the cloud the delete also
+ * carries the version last read, and is refused when the project changed since then.
+ */
 export async function deleteProjectLocked(
   projectId: string,
   repository: ProjectRepository = getProjectRepository(),
 ): Promise<CommitResult> {
+  if (isRemoteRepository(repository)) {
+    try {
+      const cur = repository.readVersion(projectId);
+      if (cur.kind !== "ok") return { status: "stale_rejected", currentVersion: null };
+      return await repository.remove(projectId, cur.version);
+    } catch (e) {
+      return { status: "error", error: e };
+    }
+  }
   try {
     await withProjectLock(projectId, () => repository.deleteProject(projectId));
     return { status: "success", savedVersion: 0 };
@@ -340,15 +402,31 @@ export function persistedVersionOf(bundle: ProjectBundle | null): number {
 
 export function commitErrorMessage(r: Exclude<CommitResult, { status: "success" }>): string {
   if (r.status === "stale_rejected")
-    return "其他分頁已儲存較新版本，此次修改未覆蓋正式資料。請重新載入最新版本，或另存為新複本。";
+    return "其他分頁或裝置已儲存較新版本，此次修改未覆蓋正式資料。請重新載入最新版本，或另存為新複本。";
   if (r.status === "locks_unsupported") return new WebLocksUnsupportedError().message;
+  if (r.error instanceof CloudAccessError) return r.error.message;
   return r.error instanceof StorageQuotaError ? r.error.message : "儲存失敗，請稍後重試。";
 }
 
 let repo: ProjectRepository | null = null;
-/** Browser-only: call from effects or event handlers. */
+
+/** The signed-in app installs the cloud repository here before any project screen renders. */
+export function setProjectRepository(next: ProjectRepository | null) {
+  repo = next;
+}
+
+/**
+ * Browser-only: call from effects or event handlers. The app's formal data is the cloud
+ * repository installed after sign-in. Browser storage is the formal store only under the
+ * test runner; anywhere else a missing cloud repository fails closed instead of silently
+ * reading or writing this browser's old local projects.
+ */
 export function getProjectRepository(): ProjectRepository {
-  if (!repo) repo = new LocalStorageProjectRepository(window.localStorage);
+  if (!repo) {
+    if (import.meta.env["MODE"] !== "test")
+      throw new Error("Cloud project repository is not active: sign-in is required.");
+    repo = new LocalStorageProjectRepository(window.localStorage);
+  }
   return repo;
 }
 

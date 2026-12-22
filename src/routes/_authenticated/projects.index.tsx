@@ -3,13 +3,17 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   Archive,
   ArchiveRestore,
+  CloudUpload,
   Copy,
+  LogOut,
   MoreHorizontal,
   Pencil,
   Plus,
   Search,
   Stethoscope,
   Trash2,
+  UserCog,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -50,6 +54,7 @@ import {
   applyProjectEdit,
   duplicateProjectBundle,
   getProjectRepository,
+  isRemoteRepository,
   persistedVersionOf,
   PROJECT_STATUS_LABELS,
   ProjectDuplicationError,
@@ -59,6 +64,8 @@ import {
   type ProjectEditInput,
 } from "@/lib/projectStore";
 import { getAutosaveQueue } from "@/lib/autosave";
+import { useAccess, useSignOut } from "@/hooks/use-access";
+import { scanLocalProjects } from "@/lib/localImport";
 import { deleteDraft } from "@/lib/projectDraftStore";
 import { formatDateTime } from "@/lib/format";
 import type { ClinicProject, ProjectStatus } from "@/types/budget";
@@ -68,7 +75,7 @@ const searchSchema = z.object({
   status: z.string().optional().catch(undefined),
 });
 
-export const Route = createFileRoute("/projects/")({
+export const Route = createFileRoute("/_authenticated/projects/")({
   validateSearch: searchSchema,
   head: () => ({
     meta: [
@@ -116,12 +123,31 @@ function ProjectsPage() {
   const [editing, setEditing] = useState<ClinicProject | null>(null);
   const [deleting, setDeleting] = useState<ClinicProject | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const access = useAccess();
+  const signOut = useSignOut();
+
   const refresh = useCallback(() => {
     const repo = getProjectRepository();
-    setProjects(repo.listProjects());
-    repo.takeRecoveryNotices().forEach((n) => toast.warning(n));
+    const show = () => {
+      setLoadFailed(false);
+      setProjects(repo.listProjects());
+      repo.takeRecoveryNotices().forEach((n) => toast.warning(n));
+    };
+    if (!isRemoteRepository(repo)) return show();
+    // The cloud is the only source of the list; a failed read never falls back to this browser.
+    void repo.refreshAll().then(show, () => setLoadFailed(true));
   }, []);
   useEffect(refresh, [refresh]);
+
+  // Projects that only exist in this browser (from before cloud sync). Read-only check; they
+  // are never mixed into the list above and never uploaded without the import screen.
+  const [localOnly, setLocalOnly] = useState(0);
+  useEffect(() => {
+    if (!access?.isAdmin || projects === null) return;
+    const inCloud = new Set(projects.map((p) => p.id));
+    setLocalOnly(scanLocalProjects(window.localStorage).filter((c) => !inCloud.has(c.id)).length);
+  }, [access?.isAdmin, projects]);
 
   // storage events only notify about other tabs' writes; they are not a locking mechanism.
   useEffect(() => {
@@ -146,12 +172,24 @@ function ProjectsPage() {
     refresh();
     return r.status === "success";
   };
+  /** The project to change: in the cloud it is read again first, so the change starts fresh. */
+  const latest = async (id: string) => {
+    const repo = getProjectRepository();
+    if (isRemoteRepository(repo)) {
+      try {
+        await repo.refreshProject(id);
+      } catch {
+        return null;
+      }
+    }
+    return repo.getProject(id);
+  };
   const commitEdit = async (
     id: string,
     change: (b: ProjectBundle) => ProjectBundle,
     ok: string | null,
   ) => {
-    const b = getProjectRepository().getProject(id);
+    const b = await latest(id);
     if (!b) return report({ status: "error", error: new Error("missing") }, null);
     return report(await commitProject(change(b), persistedVersionOf(b)), ok);
   };
@@ -194,7 +232,14 @@ function ProjectsPage() {
   };
 
   const duplicate = (p: ClinicProject) => {
-    const b = getProjectRepository().getProject(p.id);
+    const repo = getProjectRepository();
+    if (!isRemoteRepository(repo)) return duplicateBundle(repo.getProject(p.id));
+    void latest(p.id).then((b) => {
+      if (b) duplicateBundle(b);
+      else toast.error("無法讀取此專案的最新資料，沒有建立複本。請稍後重試。");
+    });
+  };
+  const duplicateBundle = (b: ProjectBundle | null) => {
     if (!b) return;
     // The copy is a new project under its own UUID lock, starting at base version 0.
     // All id mapping and checks finish in memory; a failed copy never reaches commitProject.
@@ -240,6 +285,41 @@ function ProjectsPage() {
             <Plus className="mr-1 h-4 w-4" />
             新增專案
           </Button>
+          {access && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="帳號選單">
+                  <UserCog className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <p className="max-w-64 truncate px-2 py-1.5 text-xs text-muted-foreground">
+                  {access.email}
+                </p>
+                <DropdownMenuSeparator />
+                {access.isAdmin && (
+                  <DropdownMenuItem asChild>
+                    <Link to="/access">
+                      <Users className="mr-2 h-4 w-4" />
+                      帳號管理
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {access.isAdmin && (
+                  <DropdownMenuItem asChild>
+                    <Link to="/import-local">
+                      <CloudUpload className="mr-2 h-4 w-4" />
+                      匯入本機專案
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => void signOut()}>
+                  <LogOut className="mr-2 h-4 w-4" />
+                  登出
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </header>
 
@@ -254,6 +334,30 @@ function ProjectsPage() {
             </span>
             <Button size="sm" variant="outline" onClick={() => void queue.flush().then(refresh)}>
               立即重試儲存
+            </Button>
+          </div>
+        )}
+        {access?.isAdmin && localOnly > 0 && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm"
+          >
+            <span className="min-w-0">
+              此瀏覽器還有 {localOnly} 個尚未匯入雲端的本機專案，其他裝置目前看不到它們。
+            </span>
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/import-local">檢視並匯入</Link>
+            </Button>
+          </div>
+        )}
+        {loadFailed && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+          >
+            <span className="min-w-0">無法讀取雲端專案，請檢查網路後重試。</span>
+            <Button size="sm" variant="outline" onClick={refresh}>
+              重新讀取
             </Button>
           </div>
         )}
@@ -417,7 +521,7 @@ function ProjectsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>永久刪除「{deleting?.clinicName}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              專案的所有設定、明細與資金來源將從此瀏覽器移除，無法復原。若只是暫不使用，建議改用封存。
+              專案的所有設定、明細與資金來源將永久移除，所有裝置與帳號都無法再讀取，也無法復原。若只是暫不使用，建議改用封存。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

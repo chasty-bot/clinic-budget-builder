@@ -1,0 +1,204 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import "fake-indexeddb/auto";
+import { useProjectWorkspaceState } from "@/hooks/use-project-workspace";
+import { getAutosaveQueue } from "@/lib/autosave";
+import { CloudProjectRepository } from "@/lib/cloudProjectRepository";
+import { getDraft, putDraft, resetDraftDbForTests } from "@/lib/projectDraftStore";
+import {
+  commitProject,
+  createProjectBundle,
+  KEY_PREFIX,
+  setProjectRepository,
+  type ProjectBundle,
+} from "@/lib/projectStore";
+import { FakeCloud } from "./fakeCloud";
+
+// MOCK tests: the cloud is the in-memory FakeCloud; the workspace, autosave queue and the
+// IndexedDB draft layer are the real ones.
+
+const make = () => createProjectBundle({ clinicName: "雲端診所", specialtyName: "牙科" });
+const ping = (b: ProjectBundle, v: number): ProjectBundle => ({
+  ...b,
+  settings: { ...b.settings, spaceAreaPing: v },
+});
+const cloudPing = (cloud: FakeCloud, id: string) =>
+  (cloud.rows.get(id)!.bundle as ProjectBundle).settings.spaceAreaPing;
+const backups = () =>
+  Object.keys({ ...localStorage }).filter((k) =>
+    k.startsWith(`${KEY_PREFIX}draft_conflict_backup:`),
+  );
+
+describe("workspace on the cloud repository (mock cloud)", () => {
+  let cloud: FakeCloud;
+  let device: CloudProjectRepository;
+  let other: CloudProjectRepository;
+
+  beforeEach(() => {
+    localStorage.clear();
+    indexedDB = new IDBFactory();
+    resetDraftDbForTests();
+    cloud = new FakeCloud();
+    device = new CloudProjectRepository(cloud);
+    other = new CloudProjectRepository(cloud);
+    setProjectRepository(device);
+  });
+  afterEach(() => setProjectRepository(null));
+
+  const open = async (id: string) => {
+    const view = renderHook(() => useProjectWorkspaceState(id));
+    await waitFor(() => expect(view.result.current.status).not.toBe("loading"));
+    return view;
+  };
+
+  it("CW01 opening a project always shows the cloud's latest version, even when an older copy was fetched before", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    await commitProject(ping(b, 55), 1, other); // another device saves version 2
+    expect(device.getProject(b.project.id)?.version).toBe(1); // stale fetched copy
+    const { result } = await open(b.project.id);
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(55);
+    expect(getAutosaveQueue().getBaseVersion(b.project.id)).toBe(2);
+  });
+
+  it("CW02 an edit is autosaved to the cloud on top of the latest version", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    act(() => result.current.workspace!.update((x) => ping(x, 12)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("saved"));
+    expect(cloudPing(cloud, b.project.id)).toBe(12);
+    expect(cloud.rows.get(b.project.id)!.version).toBe(2);
+  });
+
+  it("CW03 a conflict with another device: reload latest discards the local edit and shows the cloud version", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 70), 1, other);
+    act(() => result.current.workspace!.update((x) => ping(x, 30)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
+    expect(cloudPing(cloud, b.project.id)).toBe(70); // not overwritten
+    act(() => result.current.workspace!.reloadLatest());
+    await waitFor(() => expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(70));
+    expect(result.current.workspace?.saveStatus).toBe("saved");
+    act(() => result.current.workspace!.update((x) => ping(x, 71)));
+    await waitFor(() => expect(cloudPing(cloud, b.project.id)).toBe(71));
+    expect(cloud.rows.get(b.project.id)!.version).toBe(3);
+  });
+
+  it("CW04 a conflict with another device: save as copy stores the local edit as a new cloud project and leaves the original as the other device saved it", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    await commitProject(ping(b, 70), 1, other);
+    act(() => result.current.workspace!.update((x) => ping(x, 30)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("conflict"));
+    let copyId: string | null = null;
+    await act(async () => {
+      copyId = await result.current.workspace!.saveAsCopy();
+    });
+    expect(copyId).not.toBeNull();
+    expect(cloud.rows.size).toBe(2);
+    expect(cloudPing(cloud, copyId!)).toBe(30);
+    expect(cloudPing(cloud, b.project.id)).toBe(70);
+  });
+
+  it("CW05 while offline the edit is shown as failed, kept pending and kept as a local draft; retry after reconnecting saves it", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    const { result } = await open(b.project.id);
+    cloud.offline = true;
+    act(() => result.current.workspace!.update((x) => ping(x, 9)));
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("error"));
+    expect(cloudPing(cloud, b.project.id)).toBeNull();
+    await waitFor(async () =>
+      expect(((await getDraft(b.project.id)) as { bundle: ProjectBundle }).bundle.settings
+        .spaceAreaPing).toBe(9),
+    );
+    cloud.offline = false;
+    act(() => result.current.workspace!.retrySave());
+    await waitFor(() => expect(result.current.workspace?.saveStatus).toBe("saved"));
+    expect(cloudPing(cloud, b.project.id)).toBe(9);
+  });
+
+  it("CW06 a local draft based on the cloud's current version is recovered and saved", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    await putDraft({
+      projectId: b.project.id,
+      baseVersion: 1,
+      draftVersion: 2,
+      revision: 5,
+      syncedToMain: false,
+      bundle: ping(b, 21),
+      savedAt: new Date().toISOString(),
+    });
+    const { result } = await open(b.project.id);
+    await waitFor(() => expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(21));
+    await waitFor(() => expect(cloudPing(cloud, b.project.id)).toBe(21));
+  });
+
+  it("CW07 an unsynced local draft is never applied over a newer cloud version: it is set aside with a notice", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    await putDraft({
+      projectId: b.project.id,
+      baseVersion: 1,
+      draftVersion: 2,
+      revision: 5,
+      syncedToMain: false,
+      bundle: ping(b, 21),
+      savedAt: new Date().toISOString(),
+    });
+    await commitProject(ping(b, 80), 1, other); // the cloud moved to version 2 from another device
+    const { result } = await open(b.project.id);
+    await waitFor(() => expect(result.current.notices.join()).toContain("尚未同步的本機草稿"));
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(80);
+    expect(cloudPing(cloud, b.project.id)).toBe(80);
+    expect(cloud.rows.get(b.project.id)!.version).toBe(2);
+    expect(backups()).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem(backups()[0]!)!).bundle.settings.spaceAreaPing).toBe(21);
+    await waitFor(async () => expect(await getDraft(b.project.id)).toBeNull());
+  });
+
+  it("CW08 a draft whose content already equals the cloud version is not treated as a conflict", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    await commitProject(ping(b, 21), 1, device);
+    await putDraft({
+      projectId: b.project.id,
+      baseVersion: 1,
+      draftVersion: 2,
+      revision: 5,
+      syncedToMain: false, // the save succeeded but the draft was never marked
+      bundle: ping(b, 21),
+      savedAt: new Date().toISOString(),
+    });
+    const { result } = await open(b.project.id);
+    expect(result.current.workspace?.bundle.settings.spaceAreaPing).toBe(21);
+    await act(async () => {
+      await getDraft(b.project.id);
+    });
+    expect(result.current.notices).toEqual([]);
+    expect(backups()).toHaveLength(0);
+  });
+
+  it("CW09 an unreachable cloud shows an error state, not 'project not found' and not this browser's data", async () => {
+    const b = make();
+    await commitProject(b, 0, other);
+    cloud.offline = true;
+    const { result } = await open(b.project.id);
+    expect(result.current.status).toBe("error");
+    expect(result.current.workspace).toBeNull();
+  });
+
+  it("CW10 a project deleted on another device opens as missing", async () => {
+    const b = make();
+    await commitProject(b, 0, device);
+    await other.refreshAll();
+    await other.remove(b.project.id, 1);
+    const { result } = await open(b.project.id);
+    expect(result.current.status).toBe("missing");
+  });
+});

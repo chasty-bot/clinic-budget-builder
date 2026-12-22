@@ -43,7 +43,7 @@ export const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-export const Route = createFileRoute("/projects/$projectId")({
+export const Route = createFileRoute("/_authenticated/projects/$projectId")({
   validateSearch: z.object({ tab: z.string().optional().catch(undefined) }),
   head: () => ({
     meta: [
@@ -111,14 +111,31 @@ function WorkspacePage() {
   const navigate = useNavigate();
 
   if (status === "loading") return <div className="min-h-screen bg-background" />;
+  if (status === "error")
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <Card className="max-w-md space-y-3 p-8 text-center">
+          <h1 className="text-lg font-semibold">無法讀取雲端資料</h1>
+          <p className="text-sm text-muted-foreground">
+            目前無法連線到雲端，請檢查網路後重試。此專案的雲端資料未受影響。
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => window.location.reload()}>重新載入</Button>
+            <Button asChild variant="outline">
+              <Link to="/projects" search={{}}>
+                返回專案列表
+              </Link>
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
   if (status === "missing" || !workspace)
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6">
         <Card className="max-w-md space-y-3 p-8 text-center">
           <h1 className="text-lg font-semibold">找不到此專案</h1>
-          <p className="text-sm text-muted-foreground">
-            專案可能已刪除，或此瀏覽器沒有它的暫存資料。
-          </p>
+          <p className="text-sm text-muted-foreground">專案可能已被刪除，或此帳號無法讀取它。</p>
           {notices.map((n) => (
             <p key={n} className="text-xs text-warning">
               {n}

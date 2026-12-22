@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797929856835,
+      "tag": "0000_cloud_sync_access_and_projects",
+      "breakpoints": true
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import {
   type StaffingComparison,
 } from "@/engine/staffingComparison";
 import { normalizeDisabledCategoryIds } from "@/lib/categoryRules";
+import { canonicalJson } from "@/lib/localImport";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
 import { AUTOSAVE_DELAY_MS, getAutosaveQueue, type ProjectSaveState } from "@/lib/autosave";
@@ -27,6 +28,7 @@ import {
   commitProject,
   duplicateProjectBundle,
   getProjectRepository,
+  isRemoteRepository,
   KEY_PREFIX,
   normalizeContingencySettings,
   persistedVersionOf,
@@ -129,7 +131,27 @@ export interface Workspace {
 }
 
 type LoadState =
-  { kind: "loading" } | { kind: "missing" } | { kind: "ready"; bundle: ProjectBundle };
+  | { kind: "loading" }
+  | { kind: "missing" }
+  /** The cloud could not be reached, so it is unknown whether the project exists. */
+  | { kind: "error" }
+  | { kind: "ready"; bundle: ProjectBundle };
+
+/** Bundle content without its version number, for comparing a draft with the saved copy. */
+function contentOf(bundle: ProjectBundle): string {
+  const { version: _version, ...content } = bundle;
+  return canonicalJson(content);
+}
+
+/** Fields added after a draft was written are filled in memory; versions are not changed. */
+function normalizeDraftBundle(bundle: ProjectBundle): ProjectBundle {
+  return {
+    ...bundle,
+    settings: normalizeContingencySettings(bundle.settings),
+    disabledCategoryIds: normalizeDisabledCategoryIds(bundle.disabledCategoryIds),
+    operatingPlan: normalizeOperatingPlan(bundle.operatingPlan),
+  };
+}
 
 export function useProjectWorkspaceState(projectId: string) {
   const queue = getAutosaveQueue();
@@ -144,57 +166,82 @@ export function useProjectWorkspaceState(projectId: string) {
     // Edits still pending for other projects are saved under their own id first.
     void queue.flush();
     const repo = getProjectRepository();
-    const persisted = repo.getProject(projectId);
-    const pending = queue.getPending(projectId);
-    if (persisted && queue.getBaseVersion(projectId) === undefined)
-      queue.setBaseVersion(projectId, persistedVersionOf(persisted));
-    // Re-entering a project prefers its in-memory pending bundle (failed or conflicting save).
-    const b = pending ?? persisted;
-    current.current = b;
-    setNotices(repo.takeRecoveryNotices());
-    setState(b ? { kind: "ready", bundle: b } : { kind: "missing" });
-    setSaveState(queue.getState(projectId));
+    const remote = isRemoteRepository(repo);
 
-    // Draft recovery (IndexedDB) by version arbitration; never by updatedAt.
-    if (persisted && !pending) {
-      void getDraft(projectId)
-        .then((draft) => {
-          if (!alive) return;
-          const v = repo.readVersion(projectId);
-          const decision = resolveDraft(
-            draft,
-            v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null,
-          );
-          if (decision.use === "draft") {
-            // Drafts written before later fields existed are normalized without changing versions.
-            const recovered = {
-              ...decision.draft.bundle,
-              settings: normalizeContingencySettings(decision.draft.bundle.settings),
-              disabledCategoryIds: normalizeDisabledCategoryIds(
-                decision.draft.bundle.disabledCategoryIds,
-              ),
-              operatingPlan: normalizeOperatingPlan(decision.draft.bundle.operatingPlan),
+    const open = () => {
+      if (!alive) return;
+      const persisted = repo.getProject(projectId);
+      const pending = queue.getPending(projectId);
+      // Without pending edits the next save is based on the version just read; pending edits
+      // keep the base they were made on, so a newer saved version still shows as a conflict.
+      if (persisted && (!pending || queue.getBaseVersion(projectId) === undefined))
+        queue.setBaseVersion(projectId, persistedVersionOf(persisted));
+      // Re-entering a project prefers its in-memory pending bundle (failed or conflicting save).
+      const b = pending ?? persisted;
+      current.current = b;
+      setNotices(repo.takeRecoveryNotices());
+      setState(b ? { kind: "ready", bundle: b } : { kind: "missing" });
+      setSaveState(queue.getState(projectId));
+
+      // Draft recovery (IndexedDB) by version arbitration; never by updatedAt.
+      if (persisted && !pending) {
+        void getDraft(projectId)
+          .then((draft) => {
+            if (!alive) return;
+            const v = repo.readVersion(projectId);
+            const decision = resolveDraft(
+              draft,
+              v.kind === "ok" ? v.version : v.kind === "absent" ? 0 : null,
+            );
+            const isolate = (value: unknown, notice: string) => {
+              try {
+                localStorage.setItem(
+                  `${KEY_PREFIX}draft_conflict_backup:${projectId}:${Date.now()}`,
+                  JSON.stringify(value),
+                );
+              } catch {
+                // best effort
+              }
+              void deleteDraft(projectId).catch(() => {});
+              setNotices((n) => [...n, notice]);
             };
-            current.current = recovered;
-            setState({ kind: "ready", bundle: recovered });
-            queue.setBaseVersion(projectId, decision.draft.baseVersion);
-            queue.schedule(recovered, decision.draft.revision);
-            setNotices((n) => [...n, "已從本機草稿復原尚未儲存的修改。"]);
-          } else if (decision.reason === "conflict") {
-            try {
-              localStorage.setItem(
-                `${KEY_PREFIX}draft_conflict_backup:${projectId}:${Date.now()}`,
-                JSON.stringify(decision.isolated),
-              );
-            } catch {
-              // best effort
+            if (decision.use === "draft") {
+              const recovered = normalizeDraftBundle(decision.draft.bundle);
+              current.current = recovered;
+              setState({ kind: "ready", bundle: recovered });
+              queue.setBaseVersion(projectId, decision.draft.baseVersion);
+              queue.schedule(recovered, decision.draft.revision);
+              setNotices((n) => [...n, "已從本機草稿復原尚未儲存的修改。"]);
+            } else if (decision.reason === "conflict") {
+              isolate(decision.isolated, "本機草稿版本資訊異常，已隔離備份並以正式資料為準。");
+            } else if (remote && decision.reason !== "no_draft") {
+              // The cloud already holds this version or a newer one, possibly saved from another
+              // device. Local edits that never reached the cloud are set aside, never applied.
+              const d = draft as { syncedToMain?: unknown; bundle: ProjectBundle };
+              if (
+                d.syncedToMain !== true &&
+                contentOf(normalizeDraftBundle(d.bundle)) !== contentOf(persisted)
+              )
+                isolate(
+                  draft,
+                  "此裝置有尚未同步的本機草稿，但雲端已有較新版本。草稿已隔離備份，未覆蓋雲端資料；目前顯示雲端最新版本。",
+                );
             }
-            void deleteDraft(projectId).catch(() => {});
-            setNotices((n) => [...n, "本機草稿版本資訊異常，已隔離備份並以正式資料為準。"]);
-          }
-        })
-        .catch(() => {});
-    }
+          })
+          .catch(() => {});
+      }
+    };
+
+    if (remote) {
+      // Always read the cloud's latest version first; the copy fetched earlier may be old.
+      setState({ kind: "loading" });
+      repo.refreshProject(projectId).then(open, () => {
+        if (!alive) return;
+        // Unsaved edits kept in memory stay editable even while the cloud is unreachable.
+        if (queue.getPending(projectId)) open();
+        else setState({ kind: "error" });
+      });
+    } else open();
 
     const unsub = queue.subscribe(() => {
       if (alive) setSaveState(queue.getState(projectId));

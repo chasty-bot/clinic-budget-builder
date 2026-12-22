@@ -41,7 +41,7 @@ import {
   projectKey,
   type ProjectBundle,
 } from "@/lib/projectStore";
-import { Route as ProjectsIndexRoute } from "@/routes/projects.index";
+import { Route as ProjectsIndexRoute } from "@/routes/_authenticated/projects.index";
 import type { OperatingPlan, StaffingPayMode, StaffingPlan } from "@/types/operatingPlan";
 
 vi.mock("sonner", () => ({
