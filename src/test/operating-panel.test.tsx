@@ -58,6 +58,7 @@ const completePlan = (): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: null,
   },
+  staffingPayMode: "existing_fixed_costs",
   staffingPlans: [],
   adoptedStaffingPlanId: null,
 });

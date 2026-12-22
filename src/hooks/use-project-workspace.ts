@@ -258,10 +258,13 @@ export function useProjectWorkspaceState(projectId: string) {
   // Staffing results are derived on their own and never written back into the bundle.
   const staffingPlans = operatingPlan?.staffingPlans;
   const fixedCosts = operatingPlan?.fixedCosts;
+  const staffingPayMode = operatingPlan?.staffingPayMode;
   const staffing = useMemo(
     () =>
-      staffingPlans && fixedCosts ? calculateStaffingSummary({ staffingPlans, fixedCosts }) : null,
-    [staffingPlans, fixedCosts],
+      staffingPlans && fixedCosts && staffingPayMode
+        ? calculateStaffingSummary({ staffingPlans, fixedCosts, mode: staffingPayMode })
+        : null,
+    [staffingPlans, fixedCosts, staffingPayMode],
   );
 
   const saveStatus: SaveStatus = saveState.kind;

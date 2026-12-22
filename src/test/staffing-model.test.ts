@@ -1,9 +1,10 @@
-/** SM01–SM16: V1.1 Phase 3 staffing plan data model, status rules, wages and safe duplication. */
+/** SM01–SM22: V1.1 staffing plan data model, pay mode, status rules, wages and safe duplication. */
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   calculateStaffingPlan,
   calculateStaffingRole,
   calculateStaffingSummary,
+  STAFFING_ISSUE_LABELS,
   validateReplacedFixedCostIds,
 } from "@/engine/staffingCalculator";
 import {
@@ -65,6 +66,7 @@ const filled = (): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: 75,
   },
+  staffingPayMode: "custom_staffing",
   staffingPlans: [
     staffingPlan({
       roles: [
@@ -89,6 +91,13 @@ const withPlan = (operatingPlan: OperatingPlan): ProjectBundle => ({
   operatingPlan,
 });
 const keys = () => Object.keys(localStorage).sort();
+/** custom_staffing: wages count and at least one replaced fixed cost is required. */
+const picked = (over: Partial<StaffingPlan> = {}) =>
+  staffingPlan({ replacedFixedCostIds: ["fc-pay"], ...over });
+const custom = (p: StaffingPlan, fc: FixedCostItem[] = fixed()) =>
+  calculateStaffingPlan(p, fc, "custom_staffing");
+const existing = (p: StaffingPlan, fc: FixedCostItem[] = fixed()) =>
+  calculateStaffingPlan(p, fc, "existing_fixed_costs");
 
 beforeEach(() => localStorage.clear());
 
@@ -162,7 +171,7 @@ describe("staffing plan normalization", () => {
       },
     ]);
     // Kept-but-illegal numbers are rejected by the rules, not rewritten into legal ones.
-    expect(calculateStaffingPlan(out[1]!, []).status).toBe("incomplete");
+    expect(custom(out[1]!).status).toBe("incomplete");
     // More than the limit is not truncated when read.
     const many = Array.from({ length: MAX_STAFFING_PLANS + 1 }, (_, i) =>
       staffingPlan({ id: `sp-${i}` }),
@@ -271,44 +280,44 @@ describe("staffing plan status and wages", () => {
     },
     { label: "blank name", r: { name: "  " }, issues: ["name_blank"], wage: null },
   ])("SM06 role: $label", ({ r, issues, wage }) => {
-    const out = calculateStaffingRole(role(r));
+    const out = calculateStaffingRole(role(r), "custom_staffing");
     expect(out.issues).toEqual(issues);
     expect(out.monthlyWage).toBe(wage);
     expect(out.hasZeroWage).toBe(false);
   });
 
   it("SM07 an explicit 0 wage is valid input with a warning; a blank wage is incomplete: the two never look alike", () => {
-    const zero = calculateStaffingPlan(
-      staffingPlan({ roles: [role({ monthlyWagePerPerson: 0 })] }),
-      [],
-    );
+    const zero = custom(picked({ roles: [role({ monthlyWagePerPerson: 0 })] }));
     expect(zero.status).toBe("zero_wage_warning");
     expect(zero.hasZeroWageWarning).toBe(true);
     expect(zero.totalMonthlyWage).toBe(0);
     expect(zero.roles[0]!.monthlyWage).toBe(0);
     expect(zero.isUsable).toBe(true);
 
-    const blank = calculateStaffingPlan(
-      staffingPlan({ roles: [role({ monthlyWagePerPerson: null })] }),
-      [],
-    );
+    const blank = custom(picked({ roles: [role({ monthlyWagePerPerson: null })] }));
     expect(blank.status).toBe("incomplete");
+    expect(blank.issues).toEqual(["wage_blank"]);
     expect(blank.hasZeroWageWarning).toBe(false);
     expect(blank.totalMonthlyWage).toBeNull();
     expect(blank.totalHeadcount).toBeNull();
     expect(blank.roles[0]!.monthlyWage).toBeNull();
     expect(blank.isUsable).toBe(false);
+
+    // 0 people = not hired: no wage is asked for.
+    const none = custom(picked({ roles: [role({ headcount: 0, monthlyWagePerPerson: null })] }));
+    expect(none.status).toBe("valid");
+    expect(none.hasZeroWageWarning).toBe(false);
+    expect(none.totalMonthlyWage).toBe(0);
   });
 
   it("SM08 incomplete together with a zero wage: main status incomplete, zero-wage warning kept, no total", () => {
-    const out = calculateStaffingPlan(
-      staffingPlan({
+    const out = custom(
+      picked({
         roles: [
           role({ id: "a", monthlyWagePerPerson: 0 }),
           role({ id: "b", name: "醫師", headcount: 1, monthlyWagePerPerson: null }),
         ],
       }),
-      [],
     );
     expect(out.status).toBe("incomplete");
     expect(out.hasZeroWageWarning).toBe(true);
@@ -323,35 +332,38 @@ describe("staffing plan status and wages", () => {
       role({ id: "b", name: "醫師", headcount: 1, monthlyWagePerPerson: 180000.5 }),
       role({ id: "c", name: "藥師", headcount: 0, monthlyWagePerPerson: null }),
     ];
-    const ok = calculateStaffingPlan(staffingPlan({ roles }), []);
+    const ok = custom(picked({ roles }));
     expect(ok.status).toBe("valid");
     expect(ok.roles.map((r) => r.monthlyWage)).toEqual([90000, 180000.5, 0]);
     expect(ok.totalMonthlyWage).toBe(270000.5);
     expect(ok.totalHeadcount).toBe(3);
 
     // One blank role: the complete roles still show their own wage, but there is no plan total.
-    const partial = calculateStaffingPlan(
-      staffingPlan({ roles: [...roles, role({ id: "d", name: "櫃檯", headcount: null })] }),
-      [],
+    const partial = custom(
+      picked({ roles: [...roles, role({ id: "d", name: "櫃檯", headcount: null })] }),
     );
     expect(partial.roles.map((r) => r.monthlyWage)).toEqual([90000, 180000.5, 0, null]);
     expect(partial.totalMonthlyWage).toBeNull();
 
-    expect(calculateStaffingPlan(staffingPlan({ roles: [] }), []).issues).toEqual(["no_roles"]);
-    expect(calculateStaffingPlan(staffingPlan({ name: " " }), []).issues).toEqual([
-      "plan_name_blank",
-    ]);
+    // Shared by both modes: a plan needs a name and at least one role.
+    for (const calc of [custom, existing]) {
+      expect(calc(picked({ roles: [] })).issues).toEqual(["no_roles"]);
+      expect(calc(picked({ name: " " })).issues).toEqual(["plan_name_blank"]);
+    }
     const before = JSON.stringify(roles);
-    calculateStaffingSummary({ staffingPlans: [staffingPlan({ roles })], fixedCosts: fixed() });
+    calculateStaffingSummary({
+      staffingPlans: [picked({ roles })],
+      fixedCosts: fixed(),
+      mode: "custom_staffing",
+    });
     expect(JSON.stringify(roles)).toBe(before);
   });
 
-  it("SM10 replacement references: an empty list is valid; unknown, repeated, ambiguous ids and the flag are errors", () => {
+  it("SM10 replacement references are compared by exact id: unknown, repeated and ambiguous ids are errors", () => {
     const fc = fixed();
     expect(validateReplacedFixedCostIds([], fc)).toEqual([]);
     expect(validateReplacedFixedCostIds([], [])).toEqual([]);
     expect(validateReplacedFixedCostIds(["fc-pay", "fc-rent"], fc)).toEqual([]);
-    expect(calculateStaffingPlan(staffingPlan(), fc).isUsable).toBe(true);
 
     const codes = (ids: string[], list = fc) =>
       validateReplacedFixedCostIds(ids, list).map((e) => [e.code, e.fixedCostId]);
@@ -362,21 +374,168 @@ describe("staffing plan status and wages", () => {
     ]);
     // A name match is never enough.
     expect(codes(["人事"])).toEqual([["not_found", "人事"]]);
+    expect(fc).toEqual(fixed());
+  });
+});
 
-    const dangling = calculateStaffingPlan(staffingPlan({ replacedFixedCostIds: ["gone"] }), fc);
-    expect(dangling.status).toBe("valid");
+describe("staffing pay mode", () => {
+  it("SM17 new projects and plans stored before the mode existed use existing_fixed_costs; a stored mode is kept", () => {
+    expect(createEmptyOperatingPlan().staffingPayMode).toBe("existing_fixed_costs");
+    expect(createProjectBundle(base).operatingPlan.staffingPayMode).toBe("existing_fixed_costs");
+
+    const { staffingPayMode: _m, ...legacy } = filled();
+    const out = normalizeOperatingPlan(legacy);
+    expect(out.staffingPayMode).toBe("existing_fixed_costs");
+    // Nothing else is touched by the upgrade.
+    expect(out.staffingPlans).toEqual(filled().staffingPlans);
+    expect(out.adoptedStaffingPlanId).toBe("sp-b");
+
+    for (const bad of [null, 1, "", "custom", ["custom_staffing"], {}])
+      expect(normalizeOperatingPlan({ ...legacy, staffingPayMode: bad }).staffingPayMode).toBe(
+        "existing_fixed_costs",
+      );
+    for (const mode of ["existing_fixed_costs", "custom_staffing"] as const)
+      expect(normalizeOperatingPlan({ ...legacy, staffingPayMode: mode }).staffingPayMode).toBe(
+        mode,
+      );
+  });
+
+  it("SM18 a copy keeps the mode, the wages and the replacement / adopted links, in either mode", () => {
+    for (const mode of ["existing_fixed_costs", "custom_staffing"] as const) {
+      const src: OperatingPlan = { ...filled(), staffingPayMode: mode };
+      const out = duplicateOperatingPlan(src);
+      if (!out.ok) throw new Error("copy failed");
+      const copy = out.plan;
+      expect(copy.staffingPayMode).toBe(mode);
+      expect(
+        copy.staffingPlans.map((p) => p.roles.map((r) => [r.headcount, r.monthlyWagePerPerson])),
+      ).toEqual([
+        [
+          [null, null],
+          [0, null],
+        ],
+        [
+          [2, 45000],
+          [1, 0],
+        ],
+      ]);
+      expect(copy.staffingPlans[1]!.replacedFixedCostIds).toEqual([
+        copy.fixedCosts.find((f) => f.name === "人事")!.id,
+      ]);
+      expect(copy.staffingPlans[1]!.hasReplacementReferenceError).toBe(false);
+      expect(copy.adoptedStaffingPlanId).toBe(copy.staffingPlans[1]!.id);
+      expect(copy.adoptedStaffingPlanId).not.toBe("sp-b");
+      expect(src).toEqual({ ...filled(), staffingPayMode: mode });
+    }
+    const viaBundle = duplicateProjectBundle(
+      withPlan({ ...filled(), staffingPayMode: "custom_staffing" }),
+    );
+    expect(viaBundle.operatingPlan.staffingPayMode).toBe("custom_staffing");
+  });
+
+  it("SM19 existing_fixed_costs: wages take no part: blank and 0 are both complete, with no zero-wage warning and no wage total", () => {
+    for (const wage of [null, 0, 45000]) {
+      const out = existing(staffingPlan({ roles: [role({ monthlyWagePerPerson: wage })] }));
+      expect(out.status).toBe("valid");
+      expect(out.issues).toEqual([]);
+      expect(out.hasZeroWageWarning).toBe(false);
+      expect(out.roles[0]!.hasZeroWage).toBe(false);
+      expect(out.isUsable).toBe(true);
+      expect(out.totalHeadcount).toBe(2);
+      // Plan wages are not used in this mode, so no wage amount is produced.
+      expect(out.totalMonthlyWage).toBeNull();
+      expect(out.roles[0]!.monthlyWage).toBeNull();
+    }
+    // Headcount and names still count.
+    expect(existing(staffingPlan({ roles: [role({ headcount: null })] })).issues).toEqual([
+      "headcount_blank",
+    ]);
+    expect(existing(staffingPlan({ roles: [role({ headcount: 1.5 })] })).issues).toEqual([
+      "headcount_invalid",
+    ]);
+    expect(existing(staffingPlan({ roles: [role({ name: "" })] })).issues).toEqual(["name_blank"]);
+  });
+
+  it("SM20 existing_fixed_costs: replacement picks and the reference-error flag are ignored and left untouched", () => {
+    const blankAmount: FixedCostItem[] = [{ ...fixed()[0]!, monthlyAmount: null }, fixed()[1]!];
+    for (const over of [
+      { replacedFixedCostIds: [] },
+      { replacedFixedCostIds: ["gone"] },
+      { replacedFixedCostIds: ["fc-pay", "fc-pay"] },
+      { replacedFixedCostIds: ["fc-rent"] },
+      { replacedFixedCostIds: ["fc-pay"], hasReplacementReferenceError: true },
+    ] satisfies Partial<StaffingPlan>[]) {
+      const plan = staffingPlan(over);
+      const snapshot = JSON.stringify(plan);
+      const out = existing(plan, blankAmount);
+      expect(out.status).toBe("valid");
+      expect(out.replacementErrors).toEqual([]);
+      expect(out.isUsable).toBe(true);
+      expect(JSON.stringify(plan)).toBe(snapshot);
+    }
+  });
+
+  it("SM21 custom_staffing: at least one valid, unrepeated replaced fixed cost with a filled amount is required", () => {
+    const fc = fixed();
+    const ok = custom(picked({ replacedFixedCostIds: ["fc-pay", "fc-rent"] }), fc);
+    expect(ok.status).toBe("valid");
+    expect(ok.isUsable).toBe(true);
+
+    const empty = custom(staffingPlan(), fc);
+    expect(empty.status).toBe("incomplete");
+    expect(empty.issues).toEqual(["replacement_missing"]);
+    expect(empty.totalMonthlyWage).toBeNull();
+    expect(empty.isUsable).toBe(false);
+
+    const dangling = custom(picked({ replacedFixedCostIds: ["gone"] }), fc);
+    expect(dangling.issues).toEqual(["replacement_invalid"]);
+    expect(dangling.replacementErrors.map((e) => e.code)).toEqual(["not_found"]);
     expect(dangling.isUsable).toBe(false);
 
-    // The flag alone is an error, whatever the list holds.
-    for (const ids of [[], ["fc-pay"]]) {
-      const flagged = calculateStaffingPlan(
-        staffingPlan({ replacedFixedCostIds: ids, hasReplacementReferenceError: true }),
-        fc,
-      );
-      expect(flagged.replacementErrors.map((e) => e.code)).toEqual(["reference_error_unresolved"]);
-      expect(flagged.isUsable).toBe(false);
-    }
+    const repeated = custom(picked({ replacedFixedCostIds: ["fc-pay", "fc-pay"] }), fc);
+    expect(repeated.issues).toEqual(["replacement_invalid"]);
+    expect(repeated.replacementErrors.map((e) => e.code)).toEqual(["duplicate"]);
+    expect(repeated.isUsable).toBe(false);
+
+    // The flag alone blocks the plan, whatever the list holds.
+    const flagged = custom(picked({ hasReplacementReferenceError: true }), fc);
+    expect(flagged.status).toBe("incomplete");
+    expect(flagged.issues).toEqual(["replacement_reference_error"]);
+    expect(flagged.replacementErrors.map((e) => e.code)).toEqual(["reference_error_unresolved"]);
+    expect(flagged.isUsable).toBe(false);
+    expect(custom(staffingPlan({ hasReplacementReferenceError: true }), fc).issues).toEqual([
+      "replacement_reference_error",
+      "replacement_missing",
+    ]);
+
+    // A replaced fixed cost whose amount is blank: incomplete, with its own message.
+    const blank = custom(picked(), [fc[0]!, { ...fc[1]!, monthlyAmount: null }]);
+    expect(blank.status).toBe("incomplete");
+    expect(blank.issues).toEqual(["replacement_amount_blank"]);
+    expect(STAFFING_ISSUE_LABELS.replacement_amount_blank).toBe("替代固定成本金額未填");
+    expect(blank.totalMonthlyWage).toBeNull();
+    expect(blank.isUsable).toBe(false);
+    // A blank amount on a fixed cost that is not replaced does not matter here.
+    expect(custom(picked(), [{ ...fc[0]!, monthlyAmount: null }, fc[1]!]).status).toBe("valid");
+    // Explicit 0 is a filled amount; a negative one is not usable.
+    expect(custom(picked(), [fc[0]!, { ...fc[1]!, monthlyAmount: 0 }]).status).toBe("valid");
+    expect(custom(picked(), [fc[0]!, { ...fc[1]!, monthlyAmount: -1 }]).issues).toEqual([
+      "replacement_amount_invalid",
+    ]);
     expect(fc).toEqual(fixed());
+  });
+
+  it("SM22 any fixed cost can be the replaced one, whatever it is called", () => {
+    const fc: FixedCostItem[] = ["租金", "人事", "水電", "軟體訂閱", "其他"].map((name, i) => ({
+      id: `fc-${i}`,
+      name,
+      monthlyAmount: 1000 * (i + 1),
+      notes: null,
+      sortOrder: i,
+    }));
+    for (const f of fc)
+      expect(custom(picked({ replacedFixedCostIds: [f.id] }), fc).status).toBe("valid");
+    expect(custom(picked({ replacedFixedCostIds: fc.map((f) => f.id) }), fc).isUsable).toBe(true);
   });
 });
 
@@ -519,7 +678,7 @@ describe("staffing plans in a duplicated project", () => {
     expect(copy.staffingPlans[1]!.hasReplacementReferenceError).toBe(true);
     expect(copy.staffingPlans[0]!.hasReplacementReferenceError).toBe(false);
     expect(JSON.stringify(copy)).not.toContain("gone");
-    expect(calculateStaffingPlan(copy.staffingPlans[1]!, copy.fixedCosts).isUsable).toBe(false);
+    expect(custom(copy.staffingPlans[1]!, copy.fixedCosts).isUsable).toBe(false);
     // The source keeps its own (still dangling) list and its own flag.
     expect(plan.staffingPlans[1]!.replacedFixedCostIds).toEqual(["fc-pay", "gone", "fc-rent"]);
     expect(plan.staffingPlans[1]!.hasReplacementReferenceError).toBe(false);
@@ -626,7 +785,7 @@ describe("staffing plans in a duplicated project", () => {
     expect([blank!.headcount, blank!.monthlyWagePerPerson]).toEqual([null, null]);
     expect([none!.headcount, none!.monthlyWagePerPerson]).toEqual([0, null]);
     expect(reloaded.staffingPlans[1]!.roles[1]!.monthlyWagePerPerson).toBe(0);
-    const results = calculateStaffingSummary(reloaded).plans;
+    const results = calculateStaffingSummary({ ...reloaded, mode: reloaded.staffingPayMode }).plans;
     expect(results.map((r) => r.status)).toEqual(["incomplete", "zero_wage_warning"]);
   });
 });

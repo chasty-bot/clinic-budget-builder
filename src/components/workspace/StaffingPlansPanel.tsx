@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberInput } from "@/components/NumberInput";
 import {
   STAFFING_ISSUE_LABELS,
@@ -28,7 +29,17 @@ import { formatNumber, formatTWD } from "@/lib/format";
 import { createStaffingPlan, createStaffingRole, MAX_STAFFING_PLANS } from "@/lib/operatingPlan";
 import { cn } from "@/lib/utils";
 import { nonNegative, nonNegativeInteger } from "@/lib/validation";
-import type { FixedCostItem, StaffingPlan, StaffingRole } from "@/types/operatingPlan";
+import type {
+  FixedCostItem,
+  StaffingPayMode,
+  StaffingPlan,
+  StaffingRole,
+} from "@/types/operatingPlan";
+
+const PAY_MODE_LABELS: Record<StaffingPayMode, string> = {
+  existing_fixed_costs: "沿用既有固定成本",
+  custom_staffing: "自行設定薪酬",
+};
 
 const ZERO_WAGE_NOTE = "有職務的人數大於 0 但薪酬填寫為 0 元，請確認這是實際的安排。";
 
@@ -62,11 +73,14 @@ function ErrorText({ msg }: { msg: string | null | undefined }) {
 function RoleRow({
   role,
   result,
+  wageLocked,
   onPatch,
   onDelete,
 }: {
   role: StaffingRole;
   result: StaffingRoleResult | undefined;
+  /** existing_fixed_costs mode: the stored wage stays visible but cannot be edited. */
+  wageLocked: boolean;
   onPatch: (patch: Partial<StaffingRole>) => void;
   onDelete: () => void;
 }) {
@@ -102,7 +116,8 @@ function RoleRow({
           placeholder="尚未填寫"
           suffix="NT$"
           value={role.monthlyWagePerPerson}
-          invalid={!!wageErr}
+          disabled={wageLocked}
+          invalid={!wageLocked && !!wageErr}
           onBlur={() => setWageErr(null)}
           onValueChange={(v) => {
             const err = nonNegative(v, "每人每月預估薪酬");
@@ -113,7 +128,7 @@ function RoleRow({
         <p className="min-w-0 text-sm md:text-right" data-testid="staffing-role-wage">
           <span className="text-muted-foreground md:hidden">每月薪酬 </span>
           <span className="tabular-nums">
-            {monthlyWage === null ? "尚無法計算" : formatTWD(monthlyWage)}
+            {wageLocked ? "不計算" : monthlyWage === null ? "尚無法計算" : formatTWD(monthlyWage)}
           </span>
         </p>
         <Button
@@ -131,7 +146,7 @@ function RoleRow({
         </p>
       )}
       <ErrorText msg={headErr} />
-      <ErrorText msg={wageErr} />
+      <ErrorText msg={wageLocked ? null : wageErr} />
     </li>
   );
 }
@@ -307,7 +322,9 @@ function ReplacementSection({
 
 export function StaffingPlansPanel() {
   const { bundle, staffing, update } = useWorkspace();
-  const { staffingPlans, fixedCosts, adoptedStaffingPlanId } = bundle.operatingPlan;
+  const { staffingPlans, fixedCosts, adoptedStaffingPlanId, staffingPayMode } =
+    bundle.operatingPlan;
+  const custom = staffingPayMode === "custom_staffing";
   const [deleting, setDeleting] = useState<{ id: string; index: number; name: string } | null>(
     null,
   );
@@ -329,6 +346,15 @@ export function StaffingPlansPanel() {
   ) =>
     setPlans((plans, fixed) =>
       plans.map((p, i) => (i === index && p.id === id ? fn(p, fixed) : p)),
+    );
+
+  // Switching the mode writes the mode field only: wages, replacement picks, the reference-error
+  // flag, the adopted id and every other id are carried over untouched.
+  const setPayMode = (mode: StaffingPayMode) =>
+    update((b) =>
+      b.operatingPlan.staffingPayMode === mode
+        ? b
+        : { ...b, operatingPlan: { ...b.operatingPlan, staffingPayMode: mode } },
     );
 
   const addPlan = () =>
@@ -358,13 +384,46 @@ export function StaffingPlansPanel() {
           <h2 className="mb-1 font-semibold">人力配置方案</h2>
           <p className="text-sm text-muted-foreground">
             最多可建立 {MAX_STAFFING_PLANS}{" "}
-            組方案，各自填寫職務、人數與每人每月預估薪酬。變更會自動儲存。
+            組方案，各自填寫職務與人數；選擇「自行設定薪酬」時再填寫每人每月預估薪酬。變更會自動儲存。
           </p>
         </div>
         <Button className="shrink-0" onClick={addPlan} disabled={atLimit}>
           <Plus className="mr-1 h-4 w-4" />
           新增方案
         </Button>
+      </div>
+      <div
+        className="mt-4 space-y-2 rounded-lg border p-4"
+        data-testid="staffing-pay-mode"
+        data-mode={staffingPayMode}
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:flex sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold">薪酬設定方式（所有方案共用）</h3>
+            <p className="text-sm text-primary" data-testid="staffing-pay-mode-active">
+              目前啟用：{PAY_MODE_LABELS[staffingPayMode]}
+            </p>
+          </div>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            aria-label="薪酬設定方式"
+            value={staffingPayMode}
+            onValueChange={(v) => v && setPayMode(v as StaffingPayMode)}
+          >
+            <ToggleGroupItem value="existing_fixed_costs">
+              {PAY_MODE_LABELS.existing_fixed_costs}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="custom_staffing">
+              {PAY_MODE_LABELS.custom_staffing}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        <p className="text-sm text-muted-foreground" data-testid="staffing-pay-mode-note">
+          {custom
+            ? "各方案需填寫每人每月預估薪酬，並至少選一筆要取代的既有固定成本。"
+            : "人事費用沿用固定營運成本中的金額，各方案只比較職務與人數。薪酬欄位已鎖定，先前填寫的薪酬與替代項目都會保留，切回「自行設定薪酬」即可繼續編輯。"}
+        </p>
       </div>
       {atLimit && (
         <p className="mt-2 text-sm text-muted-foreground" data-testid="staffing-limit-note">
@@ -443,8 +502,8 @@ export function StaffingPlansPanel() {
                     {status === "incomplete" && (
                       <p className="text-muted-foreground">
                         待補：
-                        {(result?.issues ?? []).map((i) => STAFFING_ISSUE_LABELS[i]).join("、")}
-                        。補齊前不會產生方案薪酬總額。
+                        {(result?.issues ?? []).map((i) => STAFFING_ISSUE_LABELS[i]).join("、")}。
+                        {custom && "補齊前不會產生方案薪酬總額。"}
                       </p>
                     )}
                     {result?.hasZeroWageWarning && (
@@ -474,6 +533,7 @@ export function StaffingPlansPanel() {
                             key={`${role.id}-${roleIndex}`}
                             role={role}
                             result={result?.roles[roleIndex]}
+                            wageLocked={!custom}
                             onPatch={(patch) =>
                               patchPlan(index, plan.id, (p) => ({
                                 ...p,
@@ -513,9 +573,11 @@ export function StaffingPlansPanel() {
                     <p className="min-w-0 text-sm" data-testid="staffing-total">
                       <span className="text-muted-foreground">方案每月薪酬總額 </span>
                       <span className="font-semibold tabular-nums">
-                        {result && result.totalMonthlyWage !== null
-                          ? formatTWD(result.totalMonthlyWage)
-                          : "尚無法計算"}
+                        {!custom
+                          ? "不計算（沿用既有固定成本）"
+                          : result && result.totalMonthlyWage !== null
+                            ? formatTWD(result.totalMonthlyWage)
+                            : "尚無法計算"}
                       </span>
                       {result && result.totalHeadcount !== null && (
                         <span className="ml-2 text-muted-foreground">
@@ -529,7 +591,9 @@ export function StaffingPlansPanel() {
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold">此方案取代的既有固定成本</h3>
                   <p className="text-sm text-muted-foreground">
-                    勾選此方案薪酬要取代的固定成本項目（例如原本的人事費）。不勾選代表不取代任何項目；原固定成本資料不會被修改。
+                    {custom
+                      ? "勾選此方案薪酬要取代的固定成本項目（例如原本的人事費），至少選一筆；所有固定成本項目都可以選取，原固定成本資料不會被修改。"
+                      : "目前沿用既有固定成本，替代項目不影響方案是否完整；已選取的項目會保留。原固定成本資料不會被修改。"}
                   </p>
                   <ReplacementSection
                     plan={plan}

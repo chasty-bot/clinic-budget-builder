@@ -26,6 +26,14 @@ export interface OperatingVariableCosts {
   variableCostPerVisit: number | null;
 }
 
+/**
+ * One setting for the whole project, shared by every staffing plan.
+ * "existing_fixed_costs": staffing wages stay inside the original fixed costs; plan wages and
+ * replacement picks are kept but not used. "custom_staffing": each plan sets its own wages and
+ * names the fixed costs they replace.
+ */
+export type StaffingPayMode = "existing_fixed_costs" | "custom_staffing";
+
 export interface StaffingRole {
   /** Stable within its project; regenerated when the project is duplicated. */
   id: string;
@@ -54,6 +62,8 @@ export interface OperatingPlan {
   revenue: OperatingRevenue;
   fixedCosts: FixedCostItem[];
   variableCosts: OperatingVariableCosts;
+  /** Project-wide pay mode. Switching it never touches wages, replacement picks or any id. */
+  staffingPayMode: StaffingPayMode;
   /** Staffing alternatives (at most MAX_STAFFING_PLANS). Status and totals are never stored. */
   staffingPlans: StaffingPlan[];
   /** The one adopted staffing plan; null = the original operating plan is used. */

@@ -30,6 +30,7 @@ const blank: OperatingPlan = {
     monthlyVariableCost: null,
     variableCostPerVisit: null,
   },
+  staffingPayMode: "existing_fixed_costs",
   staffingPlans: [],
   adoptedStaffingPlanId: null,
 };
@@ -44,6 +45,7 @@ const filled = (): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: 75,
   },
+  staffingPayMode: "existing_fixed_costs",
   staffingPlans: [],
   adoptedStaffingPlanId: null,
 });
@@ -135,6 +137,7 @@ describe("operating plan (V1.1 Phase 1)", () => {
         monthlyVariableCost: null,
         variableCostPerVisit: 30,
       },
+      staffingPayMode: "existing_fixed_costs",
       staffingPlans: [],
       adoptedStaffingPlanId: null,
     });

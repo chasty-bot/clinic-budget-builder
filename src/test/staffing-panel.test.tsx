@@ -1,4 +1,4 @@
-/** SP01–SP12: V1.1 Phase 3 staffing plan screen, saving, and the two duplication entries. */
+/** SP01–SP16: V1.1 staffing plan screen, pay mode, saving, and the two duplication entries. */
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -42,7 +42,7 @@ import {
   type ProjectBundle,
 } from "@/lib/projectStore";
 import { Route as ProjectsIndexRoute } from "@/routes/projects.index";
-import type { OperatingPlan, StaffingPlan } from "@/types/operatingPlan";
+import type { OperatingPlan, StaffingPayMode, StaffingPlan } from "@/types/operatingPlan";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -57,7 +57,11 @@ globalThis.ResizeObserver ??= class {
 Element.prototype.scrollIntoView ??= () => {};
 
 const base = { clinicName: "安心診所", specialtyName: "牙科" };
-const operating = (staffingPlans: StaffingPlan[] = []): OperatingPlan => ({
+/** Most tests work in custom_staffing mode, where wages and replacement picks count. */
+const operating = (
+  staffingPlans: StaffingPlan[] = [],
+  staffingPayMode: StaffingPayMode = "custom_staffing",
+): OperatingPlan => ({
   revenue: { baselineVisitCount: 1200, monthlyNhiRevenue: 600000, monthlySelfPayRevenue: 250000 },
   fixedCosts: [
     { id: "fc-rent", name: "租金", monthlyAmount: 80000, notes: null, sortOrder: 0 },
@@ -68,6 +72,7 @@ const operating = (staffingPlans: StaffingPlan[] = []): OperatingPlan => ({
     monthlyVariableCost: 90000,
     variableCostPerVisit: null,
   },
+  staffingPayMode,
   staffingPlans,
   adoptedStaffingPlanId: null,
 });
@@ -75,10 +80,12 @@ const planA = (over: Partial<StaffingPlan> = {}): StaffingPlan => ({
   id: "sp-a",
   name: "方案 A",
   roles: [{ id: "r-1", name: "護理師", headcount: 2, monthlyWagePerPerson: 45000 }],
-  replacedFixedCostIds: [],
+  replacedFixedCostIds: ["fc-pay"],
   hasReplacementReferenceError: false,
   ...over,
 });
+const setMode = (name: "沿用既有固定成本" | "自行設定薪酬") =>
+  fireEvent.click(screen.getByRole("radio", { name }));
 
 let ws: Workspace | null = null;
 function Harness({ id }: { id: string }) {
@@ -165,6 +172,7 @@ describe("staffing plans screen", () => {
     expect(plans()[0]!.name).toBe("");
     expect(card(0).getByText("方案名稱為必填，不可空白。")).toBeInTheDocument();
     type(input(card(0), "方案名稱"), "精簡編制");
+    fireEvent.click(card(0).getByRole("checkbox", { name: /人事/ }));
 
     addRole(0);
     addRole(0);
@@ -255,7 +263,14 @@ describe("staffing plans screen", () => {
   });
 
   it("SP04 replaced fixed costs are picked per plan, by id, without ever changing the fixed costs", async () => {
-    await open(operating([planA(), planA({ id: "sp-b", name: "方案 B" })]));
+    await open(
+      operating([
+        planA({ replacedFixedCostIds: [] }),
+        planA({ id: "sp-b", name: "方案 B", replacedFixedCostIds: [] }),
+      ]),
+    );
+    expect(statusOf(0)).toBe("incomplete");
+    expect(card(0).getByTestId("staffing-status").textContent).toContain("至少一筆替代固定成本");
     const fixedBefore = op().fixedCosts;
     const box = (i: number, name: RegExp) => card(i).getByRole("checkbox", { name });
     expect(box(0, /租金/)).not.toBeChecked();
@@ -285,11 +300,13 @@ describe("staffing plans screen", () => {
     expect(plans()[0]!.replacedFixedCostIds).toEqual(["fc-pay"]);
     expect(card(0).getByTestId("replacement-errors").textContent).toContain("已不存在");
     expect(ws!.staffing.plans[0]!.isUsable).toBe(false);
-    expect(statusOf(0)).toBe("valid");
+    expect(statusOf(0)).toBe("incomplete");
     fireEvent.click(card(0).getByRole("button", { name: "移除失效與重複的選取" }));
     expect(plans()[0]!.replacedFixedCostIds).toEqual([]);
     expect(plans()[0]!.hasReplacementReferenceError).toBe(false);
-    expect(ws!.staffing.plans[0]!.isUsable).toBe(true);
+    // Nothing is replaced any more: the plan waits for a new pick.
+    expect(ws!.staffing.plans[0]!.isUsable).toBe(false);
+    expect(card(0).getByTestId("staffing-status").textContent).toContain("至少一筆替代固定成本");
   });
 
   it("SP05 a replacement reference error is only cleared by an explicit confirmation", async () => {
@@ -468,6 +485,152 @@ describe("staffing plans screen", () => {
     const recovered = second.result.current.workspace!.bundle.operatingPlan;
     expect(recovered.staffingPlans[0]!.hasReplacementReferenceError).toBe(true);
     expect(recovered.adoptedStaffingPlanId).toBe("sp-gone");
+  });
+});
+
+describe("staffing pay mode", () => {
+  const snapshot = () => JSON.stringify({ ...op(), staffingPayMode: null });
+
+  it("SP13 a new project starts in 'existing fixed costs': wages are locked and take no part in the status", async () => {
+    const b = createProjectBundle(base);
+    await commitProject(b, 0);
+    render(<Harness id={b.project.id} />);
+    await waitFor(() => expect(ws).not.toBeNull());
+    expect(op().staffingPayMode).toBe("existing_fixed_costs");
+    expect(screen.getByTestId("staffing-pay-mode-active").textContent).toContain(
+      "沿用既有固定成本",
+    );
+    expect(screen.getByRole("radio", { name: "沿用既有固定成本" })).toBeChecked();
+
+    addPlan();
+    addRole(0);
+    expect(input(roleRow(0, 0), "每人每月預估薪酬")).toBeDisabled();
+    expect(input(roleRow(0, 0), "人數")).toBeEnabled();
+    type(input(roleRow(0, 0), "職務名稱"), "護理師");
+    expect(statusOf(0)).toBe("incomplete");
+    expect(card(0).getByTestId("staffing-status").textContent).toContain("人數");
+    type(input(roleRow(0, 0), "人數"), "2");
+    // Blank wage and no replaced fixed cost: still complete in this mode.
+    expect(plans()[0]!.roles[0]!.monthlyWagePerPerson).toBeNull();
+    expect(plans()[0]!.replacedFixedCostIds).toEqual([]);
+    expect(statusOf(0)).toBe("valid");
+    expect(card(0).queryByTestId("staffing-zero-wage-note")).toBeNull();
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("不計算");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("合計 2 人");
+    expect(ws!.staffing.plans[0]!.totalMonthlyWage).toBeNull();
+    // No adopt entry in this phase.
+    expect(screen.queryByRole("button", { name: /採用/ })).toBeNull();
+  });
+
+  it("SP14 switching the mode changes only the mode: wages, replaced ids, flags, the adopted id and every id stay, and wages unlock again", async () => {
+    const plan = operating([
+      planA({
+        roles: [
+          { id: "r-1", name: "護理師", headcount: 2, monthlyWagePerPerson: 45000 },
+          { id: "r-2", name: "實習", headcount: 1, monthlyWagePerPerson: 0 },
+          { id: "r-3", name: "醫師", headcount: 1, monthlyWagePerPerson: null },
+        ],
+      }),
+      planA({
+        id: "sp-b",
+        name: "方案 B",
+        replacedFixedCostIds: ["fc-rent", "gone"],
+        hasReplacementReferenceError: true,
+      }),
+    ]);
+    plan.adoptedStaffingPlanId = "sp-a";
+    const { id, view } = await open(plan);
+    const before = snapshot();
+    const fixedBefore = op().fixedCosts;
+    expect(statusOf(0)).toBe("incomplete");
+    expect(card(0).getByTestId("staffing-zero-wage-note")).toBeInTheDocument();
+    expect(statusOf(1)).toBe("incomplete");
+
+    setMode("沿用既有固定成本");
+    expect(op().staffingPayMode).toBe("existing_fixed_costs");
+    expect(snapshot()).toBe(before);
+    expect(op().fixedCosts).toBe(fixedBefore);
+    expect(op().adoptedStaffingPlanId).toBe("sp-a");
+    // Locked, with the stored values still showing.
+    const wage = (r: number) => input(roleRow(0, r), "每人每月預估薪酬");
+    expect([wage(0).disabled, wage(1).disabled, wage(2).disabled]).toEqual([true, true, true]);
+    expect([wage(0).value, wage(1).value, wage(2).value]).toEqual(["45,000", "0", ""]);
+    // Blank and 0 wages, a dangling pick and the flag no longer count.
+    expect(statusOf(0)).toBe("valid");
+    expect(statusOf(1)).toBe("valid");
+    expect(screen.queryByTestId("staffing-zero-wage-note")).toBeNull();
+    expect(screen.queryByTestId("staffing-role-zero-wage")).toBeNull();
+    // Headcount still counts.
+    type(input(roleRow(0, 2), "人數"), "");
+    expect(statusOf(0)).toBe("incomplete");
+    type(input(roleRow(0, 2), "人數"), "1");
+    expect(snapshot()).toBe(before);
+
+    await waitFor(() => expect(ws!.saveStatus).toBe("saved"));
+    expect(stored(id)!.operatingPlan).toEqual({ ...plan, staffingPayMode: "existing_fixed_costs" });
+    view.unmount();
+    render(<Harness id={id} />);
+    expect(op().staffingPayMode).toBe("existing_fixed_costs");
+    expect(input(roleRow(0, 0), "每人每月預估薪酬")).toBeDisabled();
+
+    setMode("自行設定薪酬");
+    expect(op()).toEqual(plan);
+    expect([wage(0).disabled, wage(0).value, wage(1).value, wage(2).value]).toEqual([
+      false,
+      "45,000",
+      "0",
+      "",
+    ]);
+    expect(statusOf(0)).toBe("incomplete");
+    expect(card(0).getByTestId("staffing-zero-wage-note")).toBeInTheDocument();
+    expect(statusOf(1)).toBe("incomplete");
+    expect(card(1).getByTestId("replacement-reference-error")).toBeInTheDocument();
+    type(wage(2), "180000");
+    expect(plans()[0]!.roles[2]!.monthlyWagePerPerson).toBe(180000);
+    expect(statusOf(0)).toBe("zero_wage_warning");
+  });
+
+  it("SP15 every fixed cost can be picked as replaced; one with a blank amount makes the plan incomplete with a clear note", async () => {
+    const plan = operating([planA({ replacedFixedCostIds: [] })]);
+    plan.fixedCosts = [
+      ...plan.fixedCosts,
+      { id: "fc-power", name: "水電", monthlyAmount: 12000, notes: null, sortOrder: 2 },
+      { id: "fc-soft", name: "軟體訂閱", monthlyAmount: null, notes: null, sortOrder: 3 },
+    ];
+    await open(plan);
+    const boxes = card(0).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(4);
+    boxes.forEach((b) => expect(b).toBeEnabled());
+    for (const name of [/租金/, /水電/, /人事/]) {
+      fireEvent.click(card(0).getByRole("checkbox", { name }));
+      expect(statusOf(0)).toBe("valid");
+    }
+    fireEvent.click(card(0).getByRole("checkbox", { name: /軟體訂閱/ }));
+    expect(plans()[0]!.replacedFixedCostIds).toEqual(["fc-rent", "fc-power", "fc-pay", "fc-soft"]);
+    expect(statusOf(0)).toBe("incomplete");
+    expect(card(0).getByTestId("staffing-status").textContent).toContain("替代固定成本金額未填");
+    expect(card(0).getByTestId("staffing-total").textContent).toContain("尚無法計算");
+    fireEvent.click(card(0).getByRole("checkbox", { name: /軟體訂閱/ }));
+    expect(statusOf(0)).toBe("valid");
+  });
+
+  it("SP16 an original fixed cost with a blank name or amount keeps the operating result unavailable, in either mode", async () => {
+    for (const patch of [{ monthlyAmount: null }, { name: "" }]) {
+      cleanup();
+      localStorage.clear();
+      ws = null;
+      const plan = operating([planA()]);
+      plan.fixedCosts = [plan.fixedCosts[0]!, { ...plan.fixedCosts[1]!, ...patch }];
+      await open(plan);
+      for (const mode of ["沿用既有固定成本", "自行設定薪酬"] as const) {
+        setMode(mode);
+        const o = ws!.operating;
+        expect(o.fixedCostStatus).toBe("incomplete");
+        expect(o.isCostDataComplete).toBe(false);
+        expect(o.fixedCostTotal.status).toBe("unavailable");
+        expect(o.operatingBalance.status).toBe("unavailable");
+      }
+    }
   });
 });
 

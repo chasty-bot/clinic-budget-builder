@@ -1,6 +1,7 @@
 import type {
   FixedCostItem,
   OperatingPlan,
+  StaffingPayMode,
   StaffingPlan,
   StaffingRole,
   VariableCostMode,
@@ -8,6 +9,8 @@ import type {
 
 export const DEFAULT_VARIABLE_COST_MODE: VariableCostMode = "total";
 export const MAX_STAFFING_PLANS = 3;
+/** New projects, and plans stored before the pay mode existed, keep wages in the fixed costs. */
+export const DEFAULT_STAFFING_PAY_MODE: StaffingPayMode = "existing_fixed_costs";
 /**
  * Reserved id: stands for a stored adoptedStaffingPlanId that is not a usable string. No
  * staffing plan may ever use it as its id, so it can never match a plan.
@@ -24,6 +27,7 @@ export function createEmptyOperatingPlan(): OperatingPlan {
       monthlyVariableCost: null,
       variableCostPerVisit: null,
     },
+    staffingPayMode: DEFAULT_STAFFING_PAY_MODE,
     staffingPlans: [],
     adoptedStaffingPlanId: null,
   };
@@ -90,6 +94,11 @@ export function normalizeOperatingPlan(raw: unknown): OperatingPlan {
       variableCostPerVisit: num(variableCosts["variableCostPerVisit"]),
     };
   }
+  const payMode = raw["staffingPayMode"];
+  plan.staffingPayMode =
+    payMode === "existing_fixed_costs" || payMode === "custom_staffing"
+      ? payMode
+      : DEFAULT_STAFFING_PAY_MODE;
   const staffingPlans = raw["staffingPlans"];
   if (Array.isArray(staffingPlans)) {
     plan.staffingPlans = staffingPlans.filter(isObject).map(normalizeStaffingPlan);
@@ -205,6 +214,7 @@ export function duplicateOperatingPlan(src: unknown): DuplicateOperatingPlanResu
       revenue: { ...plan.revenue },
       fixedCosts,
       variableCosts: { ...plan.variableCosts },
+      staffingPayMode: plan.staffingPayMode,
       staffingPlans,
       adoptedStaffingPlanId,
     },
