@@ -291,6 +291,8 @@ describe("category disabling in the workspace", () => {
     expect(subtotalBefore).toContain("100,000");
     const moduleBefore = screen.getByTestId("module-subtotal").textContent;
 
+    // A category that already has items starts collapsed: expand it to reach its rows.
+    fireEvent.click(within(card(SYS.id)).getByRole("button", { name: /^裝潢工程/ }));
     // Add button and copy command are still on screen, but the latest bundle is already disabled.
     const addButton = within(card(SYS.id)).getByRole("button", { name: "新增項目" });
     ws!.update((b) => setCategoryDisabled(b, SYS.id, true));
@@ -347,8 +349,7 @@ describe("category disabling in the workspace", () => {
     fireEvent.click(parked.getByRole("button", { name: `重新啟用分類 ${SYS_EMPTY.name}` }));
     expect(ws!.bundle.disabledCategoryIds).toEqual([]);
     expect(screen.queryByTestId("disabled-categories")).toBeNull();
-    // an empty category is collapsed; expand it to reach its add button
-    fireEvent.click(within(card(SYS_EMPTY.id)).getByRole("button", { name: /^空調工程/ }));
+    // an empty category starts expanded, so its add button is already reachable
     fireEvent.click(within(card(SYS_EMPTY.id)).getByRole("button", { name: "新增項目" }));
     expect(ws!.bundle.items.filter((i) => i.expenseCategoryId === SYS_EMPTY.id)).toHaveLength(1);
   });
@@ -380,4 +381,81 @@ describe("category disabling in the workspace", () => {
       expect(ws!.bundle.items).toHaveLength(2);
     },
   );
+});
+
+describe("category cards start collapsed when they already hold items", () => {
+  const toggle = (categoryId: string, name: RegExp) =>
+    fireEvent.click(within(card(categoryId)).getByRole("button", { name }));
+
+  it("CD15 a category with items starts collapsed but keeps its name, count and subtotal visible", async () => {
+    await open();
+    const c = within(card(SYS.id));
+    expect(c.queryAllByTestId("budget-item")).toHaveLength(0);
+    expect(c.queryByRole("button", { name: "新增項目" })).toBeNull();
+    expect(c.getByText(SYS.name)).toBeInTheDocument();
+    expect(c.getByText("1 筆")).toBeInTheDocument();
+    expect(c.getByTestId("category-subtotal").textContent).toContain("100,000");
+    expect(within(card("cus-used")).queryAllByTestId("budget-item")).toHaveLength(0);
+    expect(within(card("cus-used")).getByTestId("category-subtotal").textContent).toContain(
+      "60,000",
+    );
+  });
+
+  it("CD16 a category without items starts expanded so an item can be added right away", async () => {
+    await open();
+    fireEvent.click(within(card(SYS_EMPTY.id)).getByRole("button", { name: "新增項目" }));
+    expect(ws!.bundle.items.filter((i) => i.expenseCategoryId === SYS_EMPTY.id)).toHaveLength(1);
+    // it stays open after the first item is added
+    expect(within(card(SYS_EMPTY.id)).getAllByTestId("budget-item")).toHaveLength(1);
+    expect(within(card("cus-free")).getByRole("button", { name: "新增項目" })).toBeInTheDocument();
+  });
+
+  it("CD17 expanding and collapsing by hand changes no data, subtotal or total, and editing still works", async () => {
+    const b = await open();
+    const before = totals();
+    const itemsBefore = ws!.bundle.items;
+    const savedBefore = localStorage.getItem(projectKey(b.project.id));
+
+    toggle(SYS.id, /^裝潢工程/);
+    expect(within(card(SYS.id)).getAllByTestId("budget-item")).toHaveLength(1);
+    expect(within(card(SYS.id)).getByDisplayValue("項目 i-sys")).toBeInTheDocument();
+    toggle(SYS.id, /^裝潢工程/);
+    expect(within(card(SYS.id)).queryAllByTestId("budget-item")).toHaveLength(0);
+    toggle(SYS_EMPTY.id, /^空調工程/);
+    expect(within(card(SYS_EMPTY.id)).queryByRole("button", { name: "新增項目" })).toBeNull();
+
+    expect(ws!.bundle.items).toBe(itemsBefore);
+    expect(totals()).toEqual(before);
+    expect(within(card(SYS.id)).getByTestId("category-subtotal").textContent).toContain("100,000");
+    expect(localStorage.getItem(projectKey(b.project.id))).toBe(savedBefore);
+
+    // rows are still editable after expanding again, and the collapsed header follows the edit
+    toggle(SYS.id, /^裝潢工程/);
+    fireEvent.change(within(card(SYS.id)).getByLabelText("單價"), { target: { value: "70000" } });
+    expect(ws!.bundle.items.find((i) => i.id === "i-sys")?.unitPrice).toBe(70000);
+    toggle(SYS.id, /^裝潢工程/);
+    expect(within(card(SYS.id)).getByTestId("category-subtotal").textContent).toContain("140,000");
+    expect(totals().A).toBe(before.A + 40000);
+  });
+
+  it("CD18 a disabled category with earlier items starts collapsed, stays counted, and shows its items when expanded", async () => {
+    const b = seeded();
+    b.disabledCategoryIds = [SYS.id];
+    await open(b);
+    const c = within(card(SYS.id));
+    expect(card(SYS.id)).toHaveAttribute("data-disabled", "true");
+    expect(c.getByText("已停用")).toBeInTheDocument();
+    expect(c.queryAllByTestId("budget-item")).toHaveLength(0);
+    expect(c.getByTestId("category-subtotal").textContent).toContain("100,000");
+    expect(totals().A).toBe(160000);
+
+    toggle(SYS.id, /^裝潢工程/);
+    expect(c.getAllByTestId("budget-item")).toHaveLength(1);
+    expect(c.queryByRole("button", { name: "新增項目" })).toBeNull();
+    // enabling and disabling from the header works while collapsed and keeps the amounts
+    toggle(SYS.id, /^裝潢工程/);
+    fireEvent.click(screen.getByRole("button", { name: `重新啟用分類 ${SYS.name}` }));
+    expect(ws!.bundle.disabledCategoryIds).toEqual([]);
+    expect(totals().A).toBe(160000);
+  });
 });

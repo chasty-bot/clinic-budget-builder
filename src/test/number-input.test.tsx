@@ -1,4 +1,4 @@
-/** NF01–NF08: shared thousands-separated number input and its four panel consumers. */
+/** NF01–NF12: shared thousands-separated number input and its four panel consumers. */
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -124,6 +124,86 @@ describe("shared NumberInput thousands separators", () => {
   });
 });
 
+describe("NumberInput pasted formats and input methods", () => {
+  it.each([
+    ["120000", "120,000", 120000],
+    ["120,000", "120,000", 120000],
+    ["NT$120,000", "120,000", 120000],
+    ["NT$ 120,000", "120,000", 120000],
+    ["$120,000", "120,000", 120000],
+    ["１２３４５", "12,345", 12345],
+    ["12，000", "12,000", 12000],
+    ["ＮＴ＄１２，０００．５", "12,000.5", 12000.5],
+    ["－１２００", "-1,200", -1200],
+    [" 1,234.50 ", "1,234.50", 1234.5],
+  ])("NF09 pasting %s shows %s and emits %d", (pasted, shown, emitted) => {
+    const onValueChange = vi.fn();
+    render(<NumberInput aria-label="金額" value={null} onValueChange={onValueChange} />);
+    change(input(), pasted);
+    expect(input().value).toBe(shown);
+    expect(onValueChange).toHaveBeenLastCalledWith(emitted);
+  });
+
+  it("NF10 unrecognised text is never turned into 0 or any other number", () => {
+    const onValueChange = vi.fn();
+    render(<NumberInput aria-label="金額" value={500} onValueChange={onValueChange} />);
+    for (const text of ["abc", "十二萬", "12abc", "NT", "1.2.3"]) {
+      change(input(), text);
+      expect(input().value).toBe(text);
+    }
+    expect(onValueChange).not.toHaveBeenCalled();
+    // a currency sign on its own is an empty amount, not 0
+    change(input(), "NT$");
+    expect(input().value).toBe("");
+    expect(onValueChange).toHaveBeenLastCalledWith(null);
+    expect(onValueChange).not.toHaveBeenCalledWith(0);
+  });
+
+  it("NF11 text being composed by an input method is left alone and converted only when composing ends", () => {
+    const onValueChange = vi.fn();
+    render(<NumberInput aria-label="金額" value={null} onValueChange={onValueChange} />);
+    const el = input();
+    act(() => el.focus());
+    fireEvent.compositionStart(el);
+    change(el, "１２", 2);
+    expect(el.value).toBe("１２"); // not reformatted or cleared mid-composition
+    change(el, "１２３４５", 5);
+    expect(el.value).toBe("１２３４５");
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    fireEvent.compositionEnd(el);
+    expect(el.value).toBe("12,345");
+    expect(el.selectionStart).toBe(6);
+    expect(onValueChange).toHaveBeenLastCalledWith(12345);
+
+    // composing in the middle of an existing amount keeps the caret after the new digit
+    act(() => el.setSelectionRange(2, 2));
+    fireEvent.compositionStart(el);
+    change(el, "12９,345", 3);
+    expect(el.value).toBe("12９,345");
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    fireEvent.compositionEnd(el);
+    expect(el.value).toBe("129,345");
+    expect(el.selectionStart).toBe(3);
+    expect(onValueChange).toHaveBeenLastCalledWith(129345);
+  });
+
+  it("NF12 a composition that ends with nothing recognisable emits no number and keeps blank as null", () => {
+    const onValueChange = vi.fn();
+    render(<NumberInput aria-label="金額" value={null} onValueChange={onValueChange} />);
+    const el = input();
+    fireEvent.compositionStart(el);
+    change(el, "ㄅㄆ");
+    fireEvent.compositionEnd(el);
+    expect(el.value).toBe("ㄅㄆ");
+    expect(onValueChange).not.toHaveBeenCalled();
+    fireEvent.compositionStart(el);
+    change(el, "");
+    fireEvent.compositionEnd(el);
+    expect(onValueChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
 type PanelKind = "basic" | "expense" | "operating" | "working";
 function PanelHarness({ id, kind }: { id: string; kind: PanelKind }) {
   const { workspace } = useProjectWorkspaceState(id);
@@ -181,6 +261,8 @@ describe("NumberInput consumers", () => {
     ];
     await commitProject(expense, 0);
     const expenseView = render(<PanelHarness id={expense.project.id} kind="expense" />);
+    // a category that already has items starts collapsed
+    fireEvent.click(screen.getByRole("button", { name: /^裝潢工程/ }));
     expect(input("單價").value).toBe("1,200,000");
     expenseView.unmount();
 

@@ -292,7 +292,9 @@ export function ExpenseModulePanel({ moduleGroup }: { moduleGroup: KnownModuleGr
         const catSum = budget.byCategory.find((c) => c.expenseCategoryId === cat.id);
         const disabled = disabledIds.has(cat.id);
         return (
-          <Collapsible key={cat.id} defaultOpen={list.length > 0}>
+          // Categories that already hold items start collapsed; an empty one starts open so the
+          // first item can be added right away. Only the initial state: the user toggles freely.
+          <Collapsible key={cat.id} defaultOpen={list.length === 0}>
             <Card
               className="overflow-hidden"
               data-testid="category-card"

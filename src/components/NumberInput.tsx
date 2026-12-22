@@ -9,6 +9,20 @@ interface Props extends Omit<React.ComponentProps<"input">, "value" | "onChange"
   invalid?: boolean;
 }
 
+/**
+ * Turns typed or pasted text into plain number text: full-width digits, comma, point and minus
+ * become their half-width forms, and grouping commas, NT$ / $ signs and spaces are dropped.
+ * Anything else is left as it is, so unrecognised text never turns into a number.
+ */
+function normalizeNumericText(text: string): string {
+  return text
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/．/g, ".")
+    .replace(/[－−]/g, "-")
+    .replace(/(?:NT|ＮＴ)?[$＄]/gi, "")
+    .replace(/[,，\s]/g, "");
+}
+
 /** Group only the integer part; the sign, decimal digits and a trailing decimal point stay intact. */
 function formatDraft(raw: string): string {
   const dot = raw.indexOf(".");
@@ -37,12 +51,32 @@ export function NumberInput({
   invalid,
   className,
   onBlur,
+  onCompositionStart,
+  onCompositionEnd,
   ...rest
 }: Props) {
   const [draft, setDraft] = useState(value === null ? "" : formatDraft(String(value)));
   const [focused, setFocused] = useState(false);
   const inputElement = useRef<HTMLInputElement | null>(null);
   const pendingCaret = useRef<number | null>(null);
+  const composing = useRef(false);
+
+  /** Format what is in the field, keep the caret on the same character, and emit the number. */
+  const commit = (el: HTMLInputElement) => {
+    inputElement.current = el;
+    const next = el.value;
+    const caret = el.selectionStart;
+    const raw = normalizeNumericText(next);
+    const formatted = formatDraft(raw);
+    if (caret !== null) {
+      const significantBeforeCaret = normalizeNumericText(next.slice(0, caret)).length;
+      pendingCaret.current = caretAfterSignificantChars(formatted, significantBeforeCaret);
+    }
+    setDraft(formatted);
+    if (raw === "") return onValueChange(null);
+    const n = Number(raw);
+    if (Number.isFinite(n)) onValueChange(n);
+  };
 
   useEffect(() => {
     if (!focused) setDraft(value === null ? "" : formatDraft(String(value)));
@@ -74,19 +108,21 @@ export function NumberInput({
           onBlur?.(e);
         }}
         onChange={(e) => {
-          inputElement.current = e.currentTarget;
-          const next = e.target.value;
-          const caret = e.target.selectionStart;
-          const raw = next.replace(/,/g, "");
-          const formatted = formatDraft(raw);
-          if (caret !== null) {
-            const significantBeforeCaret = next.slice(0, caret).replace(/,/g, "").length;
-            pendingCaret.current = caretAfterSignificantChars(formatted, significantBeforeCaret);
+          // While an input method is composing, leave its text alone: no formatting, no number.
+          if (composing.current || (e.nativeEvent as InputEvent).isComposing) {
+            setDraft(e.target.value);
+            return;
           }
-          setDraft(formatted);
-          if (raw.trim() === "") return onValueChange(null);
-          const n = Number(raw);
-          if (Number.isFinite(n)) onValueChange(n);
+          commit(e.currentTarget);
+        }}
+        onCompositionStart={(e) => {
+          composing.current = true;
+          onCompositionStart?.(e);
+        }}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          commit(e.currentTarget);
+          onCompositionEnd?.(e);
         }}
       />
       {suffix && (

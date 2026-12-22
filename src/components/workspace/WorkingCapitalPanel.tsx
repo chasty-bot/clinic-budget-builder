@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberInput } from "@/components/NumberInput";
+import { estimateWorkingCapital, type Computed } from "@/engine/operatingCalculator";
+import { OPERATING_REASON_LABELS } from "@/engine/staffingComparison";
 import { useWorkspace } from "@/hooks/use-project-workspace";
 import { formatTWD } from "@/lib/format";
 import type { ClinicSettings, ContingencyType, FundingSource, FundingType } from "@/types/budget";
@@ -28,6 +30,123 @@ function ReadOnlyAmount({ label, value, note }: { label: string; value: number; 
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 text-xl font-semibold tabular-nums">{formatTWD(value)}</p>
       {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
+    </div>
+  );
+}
+
+function EstimateFigure({ label, testId, text }: { label: string; testId: string; text: string }) {
+  return (
+    <div className="rounded-lg bg-secondary p-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 font-semibold tabular-nums" data-testid={testId}>
+        {text}
+      </dd>
+    </div>
+  );
+}
+
+const amountText = (c: Computed) =>
+  c.status === "ok" ? formatTWD(c.value) : `資料未完整（${OPERATING_REASON_LABELS[c.reason]}）`;
+
+/**
+ * Suggested working capital from the workspace's formal operating result. Display only: nothing
+ * here enters C until the user fills in (or brings in) the actual monthly working capital.
+ */
+function WorkingCapitalEstimateSection() {
+  const { bundle, operating, staffingAdoption, update } = useWorkspace();
+
+  // A broken adoption has no valid operating result: show no figure and offer no amount.
+  if (staffingAdoption.status === "error")
+    return (
+      <div
+        className="mt-5 rounded-lg border border-warning/50 bg-warning/10 p-4 text-sm"
+        data-testid="wc-estimate"
+        data-estimate="adoption-error"
+        role="alert"
+      >
+        <p className="font-medium">營運週轉金估算</p>
+        <p className="mt-1">採用方案資料不完整，暫時無法估算營運週轉金，請先到人力方案設定修正：</p>
+        <ul className="mt-1 list-disc pl-5">
+          {staffingAdoption.reasons.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ul>
+      </div>
+    );
+
+  const estimate = estimateWorkingCapital(operating, bundle.settings.reserveMonths);
+  const { monthlyShortfall, suggestedTotal } = estimate;
+  const canApply = monthlyShortfall.status === "ok" && suggestedTotal.status === "ok";
+  const suggestedText =
+    suggestedTotal.status === "ok"
+      ? formatTWD(suggestedTotal.value)
+      : suggestedTotal.reason === "reserve_months_missing"
+        ? "請先填寫準備月數"
+        : `資料未完整（${OPERATING_REASON_LABELS[suggestedTotal.reason]}）`;
+
+  return (
+    <div className="mt-5 rounded-lg border p-4" data-testid="wc-estimate" data-estimate="ready">
+      <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
+          <p className="font-medium">營運週轉金估算</p>
+          <p className="text-xs text-muted-foreground">
+            建議營運週轉金＝每月資金缺口 × 準備月數
+            {staffingAdoption.status === "applied" &&
+              `（已套用人力方案「${staffingAdoption.planName}」）`}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canApply}
+          onClick={() => {
+            if (monthlyShortfall.status !== "ok" || suggestedTotal.status !== "ok") return;
+            const monthly = monthlyShortfall.value;
+            // Only the existing monthly amount changes; reserve months and all else stay as is.
+            update((b) => ({ ...b, settings: { ...b.settings, monthlyWorkingCapital: monthly } }));
+          }}
+        >
+          帶入建議金額
+        </Button>
+      </div>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <EstimateFigure
+          label="每月營運收入"
+          testId="wc-estimate-revenue"
+          text={amountText(estimate.monthlyRevenue)}
+        />
+        <EstimateFigure
+          label="每月營運支出"
+          testId="wc-estimate-expense"
+          text={amountText(estimate.monthlyExpense)}
+        />
+        <EstimateFigure
+          label="每月資金缺口"
+          testId="wc-estimate-shortfall"
+          text={amountText(monthlyShortfall)}
+        />
+        <EstimateFigure
+          label="準備月數"
+          testId="wc-estimate-months"
+          text={estimate.reserveMonths === null ? "尚未填寫" : `${estimate.reserveMonths} 個月`}
+        />
+        <EstimateFigure
+          label="建議營運週轉金"
+          testId="wc-estimate-suggested"
+          text={suggestedText}
+        />
+      </dl>
+      {suggestedTotal.status !== "ok" && (
+        <p className="mt-2 text-sm text-warning" data-testid="wc-estimate-incomplete">
+          資料未完整，暫不顯示建議營運週轉金。
+        </p>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        「帶入建議金額」會把每月資金缺口填入「每月週轉金」，準備月數不變，週轉金合計即為建議金額；未帶入前，建議金額不會計入資金需求。
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        估算視目前輸入收入為當月可收取，未另計健保款入帳時間差及開業初期收入爬坡，實際現金需求可能較高。
+      </p>
     </div>
   );
 }
@@ -81,6 +200,7 @@ export function WorkingCapitalPanel() {
             note="不計入指標 A／B"
           />
         </div>
+        <WorkingCapitalEstimateSection />
       </Card>
 
       <Card className="p-6">

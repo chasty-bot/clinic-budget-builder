@@ -315,3 +315,58 @@ export function calculateOperatingSummary(params: {
     conservativeRunway,
   };
 }
+
+export type WorkingCapitalEstimateReason = UnavailableReason | "reserve_months_missing";
+
+export interface WorkingCapitalEstimate {
+  monthlyRevenue: Computed;
+  /** Fixed costs + the active mode's variable cost, as already computed in the summary. */
+  monthlyExpense: Computed;
+  /** max(0, monthly expense - monthly revenue). */
+  monthlyShortfall: Computed;
+  /** The user's own reserve months when filled and valid; never defaulted. */
+  reserveMonths: number | null;
+  /** Monthly shortfall × reserve months. */
+  suggestedTotal:
+    | { status: "ok"; value: number }
+    | { status: "unavailable"; reason: WorkingCapitalEstimateReason };
+}
+
+/**
+ * Suggested operating working capital, read from an operating summary that is already computed
+ * (so an adopted staffing plan's derived fixed costs are used as they are). A missing input is
+ * never 0: whatever depends on it stays unavailable. Suggestion only; it changes no stored value.
+ */
+export function estimateWorkingCapital(
+  operating: Pick<
+    OperatingSummaryResult,
+    "monthlyRevenue" | "fixedCostTotal" | "monthlyVariableCost"
+  >,
+  reserveMonths: number | null,
+): WorkingCapitalEstimate {
+  const { monthlyRevenue, fixedCostTotal, monthlyVariableCost } = operating;
+  let monthlyExpense: Computed =
+    firstMissing(fixedCostTotal, monthlyVariableCost) ?? na("fixed_cost_incomplete");
+  if (fixedCostTotal.status === "ok" && monthlyVariableCost.status === "ok")
+    monthlyExpense = ok(sumDecimals([fixedCostTotal.value, monthlyVariableCost.value]));
+  let monthlyShortfall: Computed =
+    firstMissing(monthlyRevenue, monthlyExpense) ?? na("revenue_incomplete");
+  if (monthlyRevenue.status === "ok" && monthlyExpense.status === "ok")
+    monthlyShortfall = ok(
+      Math.max(0, subtractDecimals(monthlyExpense.value, monthlyRevenue.value)),
+    );
+  const months = isAmount(reserveMonths) ? reserveMonths : null;
+  const suggestedTotal: WorkingCapitalEstimate["suggestedTotal"] =
+    monthlyShortfall.status !== "ok"
+      ? monthlyShortfall
+      : months === null
+        ? { status: "unavailable", reason: "reserve_months_missing" }
+        : roundCents(multiplyDecimal(monthlyShortfall.value, months));
+  return {
+    monthlyRevenue,
+    monthlyExpense,
+    monthlyShortfall,
+    reserveMonths: months,
+    suggestedTotal,
+  };
+}

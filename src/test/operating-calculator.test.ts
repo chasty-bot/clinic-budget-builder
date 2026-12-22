@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   calculateOperatingSummary,
+  estimateWorkingCapital,
   SCENARIO_MULTIPLIERS,
   type Computed,
   type OperatingSummaryResult,
@@ -457,5 +458,82 @@ describe("operating calculator: workspace integration", () => {
     );
     expect(ws().budget.workingCapitalTotal).toBe(150000);
     expect(ws().operating.conservativeRunway).toMatchObject({ status: "ok", months: 18.75 });
+  });
+});
+
+describe("working capital estimate: monthly shortfall × reserve months", () => {
+  const estimate = (plan: OperatingPlan, months: number | null) =>
+    estimateWorkingCapital(calc(plan), months);
+  /** Revenue 900,000; fixed 1,000,000 + variable 160,000 = expense 1,160,000; shortfall 260,000. */
+  const losing = () => basePlan((p) => (p.fixedCosts = fixed(700000, 300000)));
+
+  it("WE01. expense above revenue: the shortfall is the difference and the suggestion follows the months", () => {
+    const e = estimate(losing(), 3);
+    expect(value(e.monthlyRevenue)).toBe(900000);
+    expect(value(e.monthlyExpense)).toBe(1160000);
+    expect(value(e.monthlyShortfall)).toBe(260000);
+    expect(e.reserveMonths).toBe(3);
+    expect(e.suggestedTotal).toEqual({ status: "ok", value: 780000 });
+    expect(estimate(losing(), 6).suggestedTotal).toEqual({ status: "ok", value: 1560000 });
+    expect(estimate(losing(), 0).suggestedTotal).toEqual({ status: "ok", value: 0 });
+  });
+
+  it("WE02. revenue above or equal to expense: the shortfall and the suggestion are 0, never negative", () => {
+    const above = estimate(basePlan(), 3); // expense 760,000 < revenue 900,000
+    expect(value(above.monthlyExpense)).toBe(760000);
+    expect(value(above.monthlyShortfall)).toBe(0);
+    expect(above.suggestedTotal).toEqual({ status: "ok", value: 0 });
+    const equal = estimate(
+      basePlan((p) => (p.fixedCosts = fixed(740000))),
+      3,
+    );
+    expect(value(equal.monthlyExpense)).toBe(900000);
+    expect(value(equal.monthlyShortfall)).toBe(0);
+    expect(equal.suggestedTotal).toEqual({ status: "ok", value: 0 });
+  });
+
+  it("WE03. reserve months not filled: the monthly shortfall still shows but no suggested total", () => {
+    const e = estimate(losing(), null);
+    expect(value(e.monthlyShortfall)).toBe(260000);
+    expect(e.reserveMonths).toBeNull();
+    expect(e.suggestedTotal).toEqual({ status: "unavailable", reason: "reserve_months_missing" });
+    expect(estimate(losing(), Number.NaN).suggestedTotal.status).toBe("unavailable");
+    expect(estimate(losing(), -1).suggestedTotal.status).toBe("unavailable");
+  });
+
+  it("WE04. incomplete data is never read as 0: no shortfall and no suggested total", () => {
+    const noRevenue = estimate(
+      basePlan((p) => (p.revenue.monthlyNhiRevenue = null)),
+      3,
+    );
+    expect(reason(noRevenue.monthlyRevenue)).toBe("revenue_incomplete");
+    expect(value(noRevenue.monthlyExpense)).toBe(760000);
+    expect(reason(noRevenue.monthlyShortfall)).toBe("revenue_incomplete");
+    expect(noRevenue.suggestedTotal).toEqual({
+      status: "unavailable",
+      reason: "revenue_incomplete",
+    });
+
+    const noFixed = estimate(
+      basePlan((p) => (p.fixedCosts = fixed(300000, null))),
+      3,
+    );
+    expect(reason(noFixed.monthlyExpense)).toBe("fixed_cost_incomplete");
+    expect(reason(noFixed.monthlyShortfall)).toBe("fixed_cost_incomplete");
+    expect(noFixed.suggestedTotal.status).toBe("unavailable");
+
+    const noVariable = estimate(
+      basePlan((p) => (p.variableCosts.variableCostPerVisit = null)),
+      3,
+    );
+    expect(reason(noVariable.monthlyExpense)).toBe("variable_cost_incomplete");
+    expect(noVariable.suggestedTotal.status).toBe("unavailable");
+  });
+
+  it("WE05. the estimate reads the given summary and leaves it and the working capital untouched", () => {
+    const summary = calc(losing());
+    const snapshot = JSON.stringify(summary);
+    estimateWorkingCapital(summary, 3);
+    expect(JSON.stringify(summary)).toBe(snapshot);
   });
 });
