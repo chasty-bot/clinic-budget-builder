@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberInput } from "@/components/NumberInput";
+import { StaffingComparisonTable } from "@/components/workspace/StaffingComparisonTable";
 import {
   STAFFING_ISSUE_LABELS,
   validateReplacedFixedCostIds,
@@ -619,6 +620,8 @@ export function StaffingPlansPanel() {
           })}
         </ul>
       )}
+
+      <StaffingComparisonTable />
 
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>

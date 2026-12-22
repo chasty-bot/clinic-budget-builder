@@ -13,6 +13,7 @@ import {
   type OperatingSummaryResult,
 } from "@/engine/operatingCalculator";
 import { calculateStaffingSummary, type StaffingSummary } from "@/engine/staffingCalculator";
+import { calculateStaffingComparison, type StaffingComparison } from "@/engine/staffingComparison";
 import { normalizeDisabledCategoryIds } from "@/lib/categoryRules";
 import { normalizeOperatingPlan } from "@/lib/operatingPlan";
 import { SYSTEM_CATEGORIES } from "@/lib/systemCategories";
@@ -50,6 +51,8 @@ export interface Workspace {
   operating: OperatingSummaryResult;
   /** Staffing plan wages, status and replacement checks. Input checks only; no P&L here. */
   staffing: StaffingSummary;
+  /** Read-only comparison of the staffing plans; never stored and never replaces `operating`. */
+  staffingComparison: StaffingComparison;
   update: (fn: (b: ProjectBundle) => ProjectBundle) => void;
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -267,11 +270,28 @@ export function useProjectWorkspaceState(projectId: string) {
     [staffingPlans, fixedCosts, staffingPayMode],
   );
 
+  // Each plan is compared on its own derived fixed costs; `operating` above is left as it is.
+  const staffingComparison = useMemo(
+    () =>
+      operatingPlan && staffing && workingCapitalTotal !== undefined
+        ? calculateStaffingComparison({
+            operatingPlan,
+            staffing,
+            workingCapital: {
+              monthlyWorkingCapital: monthlyWorkingCapital ?? null,
+              reserveMonths: reserveMonths ?? null,
+              workingCapitalTotal,
+            },
+          })
+        : null,
+    [operatingPlan, staffing, monthlyWorkingCapital, reserveMonths, workingCapitalTotal],
+  );
+
   const saveStatus: SaveStatus = saveState.kind;
   const saveError =
     saveState.kind === "error" || saveState.kind === "conflict" ? saveState.message : null;
   const workspace: Workspace | null =
-    bundle && budget && operating && staffing
+    bundle && budget && operating && staffing && staffingComparison
       ? {
           bundle,
           categories,
@@ -279,6 +299,7 @@ export function useProjectWorkspaceState(projectId: string) {
           preOpeningSubtotal,
           operating,
           staffing,
+          staffingComparison,
           update,
           saveStatus,
           saveError,
